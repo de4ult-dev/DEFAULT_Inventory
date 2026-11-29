@@ -3,8 +3,10 @@ const helmet = require('helmet');
 const cors = require('cors');
 const morgan = require('morgan');
 
+
 // 1. استورد ملف راوتات الـ auth (عدّل المسار حسب مكان الملف عندك، مثلاً ./routes/auth.routes)
 const authRoutes = require('./modules/auth/auth.routes');
+const chatRoutes = require('./modules/chat/chat.routes');
 
 const app = express();
 
@@ -23,6 +25,8 @@ app.get('/health', (req, res) => {
 
 // 2. ركّب الراوت على /api/auth قبل الـ 404 handler
 app.use('/api/auth', authRoutes);
+
+app.use('/api/chat', chatRoutes);
 
 app.use((req, res) => {
   res.status(404).json({ success: false, message: 'Route not found' });
