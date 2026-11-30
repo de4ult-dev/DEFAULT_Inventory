@@ -804,4 +804,21 @@ async function replaceDamagedGoodsFromSupplier({
                         damaged: product.stock.damaged,
                         cost: product.cost,
                     },
-                    supplierBalances: supplier
+                    supplierBalances: supplier.balances,
+                },
+                performedBy,
+                timestamp: date,
+            },
+            session
+        );
+
+        return { product, supplier, balanceDelta };
+    });
+}
+
+module.exports = {
+    createContainerOrder,
+    receiveContainer,
+    createLocalPurchase,
+    replaceDamagedGoodsFromSupplier,
+};

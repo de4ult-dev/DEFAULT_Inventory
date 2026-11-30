@@ -15,6 +15,11 @@ const productSchema = new mongoose.Schema(
             required: [true, 'Product name is required'],
             trim: true,
         },
+        category: {
+            type: String,
+            trim: true,
+            default: 'General',
+        },
         currency: {
             type: String,
             enum: ['USD', 'Kz'],
@@ -53,6 +58,7 @@ const productSchema = new mongoose.Schema(
 );
 
 productSchema.index({ name: 1 });
+productSchema.index({ category: 1 });
 productSchema.index({ currency: 1, isActive: 1 });
 productSchema.index({ isActive: 1 });
 const { embedPassage } = require('../../shared/services/embedding.service');

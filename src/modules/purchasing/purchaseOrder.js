@@ -90,6 +90,15 @@ const purchaseOrderSchema = new mongoose.Schema(
             required: true,
             default: Date.now,
         },
+        // تتبع الشحنة (صفحة Purchasing & Containers)
+        containerNumber: { type: String, trim: true, default: '' },
+        departureDate: { type: Date, default: null },
+        estimatedArrival: { type: Date, default: null },
+        shipmentStatus: {
+            type: String,
+            enum: ['IN_TRANSIT', 'AT_PORT', 'CLEARED'],
+            default: 'IN_TRANSIT',
+        },
         notes: {
             type: String,
             trim: true,

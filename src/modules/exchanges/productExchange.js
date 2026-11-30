@@ -32,7 +32,7 @@ const productExchangeSchema = new mongoose.Schema(
         },
         status: {
             type: String,
-            enum: ['POSTED', 'CANCELLED'],
+            enum: ['PENDING', 'POSTED', 'CANCELLED'],
             default: 'POSTED',
         },
         customerId: {
@@ -63,6 +63,9 @@ const productExchangeSchema = new mongoose.Schema(
             trim: true,
             default: '',
         },
+        completedAt: { type: Date, default: null },
+        cancelledAt: { type: Date, default: null },
+        cancelReason: { type: String, trim: true, default: '' },
         date: {
             type: Date,
             required: true,

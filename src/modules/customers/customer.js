@@ -20,6 +20,22 @@ const customerSchema = new mongoose.Schema(
             enum: ['CASH', 'CREDIT', 'WHOLESALE'],
             default: 'CASH',
         },
+        company: {
+            type: String,
+            trim: true,
+            default: '',
+        },
+        email: {
+            type: String,
+            trim: true,
+            lowercase: true,
+            default: '',
+        },
+        city: {
+            type: String,
+            trim: true,
+            default: '',
+        },
         phone: {
             type: String,
             trim: true,
