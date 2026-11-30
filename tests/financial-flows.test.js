@@ -22,6 +22,7 @@ const Cashbox = require('../src/modules/treasury/cashbox');
 const User = require('../src/modules/users/user');
 const RefreshToken = require('../src/modules/auth/refreshToken');
 const authService = require('../src/modules/auth/auth.service');
+const { registerTestUser } = require('./helpers/register-test-user');
 
 async function runFinancialTests() {
     const testUri = process.env.TEST_MONGO_URI || process.env.MONGO_URI;
@@ -95,7 +96,7 @@ async function runFinancialTests() {
 
         console.log('[4/4] Testing refresh token invalidation after logout...');
         const username = `fin_tester_${Date.now()}`;
-        const createdUser = await authService.registerUser({
+        const createdUser = await registerTestUser({
             name: 'Financial Tester',
             username,
             password: 'Password123!',

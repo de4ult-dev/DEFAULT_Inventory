@@ -62,6 +62,9 @@ async function createPendingExchange({
     const outP = await Product.findById(outgoing.productId).session(session);
     const inP = await Product.findById(incoming.productId).session(session);
     if (!outP || !inP) throw httpError(404, 'Outgoing or incoming product not found.');
+    if (outP.currency !== inP.currency && !(Number(exchangeRate) > 0)) {
+      throw httpError(400, 'An exchange rate is required when the two products use different currencies.');
+    }
 
     const number = await getNextSequence('PRODUCT_EXCHANGE', 'EX', session);
     const [doc] = await ProductExchange.create([{
