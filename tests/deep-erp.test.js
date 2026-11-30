@@ -24,6 +24,7 @@ const { authMiddleware } = require('../src/shared/middlewares/auth.middleware');
 const User = require('../src/modules/users/user');
 const RefreshToken = require('../src/modules/auth/refreshToken');
 const authService = require('../src/modules/auth/auth.service');
+const { registerTestUser } = require('./helpers/register-test-user');
 
 const Cashbox = require('../src/modules/treasury/cashbox');
 const Product = require('../src/modules/inventory/product');
@@ -179,7 +180,7 @@ async function runDeepTests() {
 
         console.log('[5/5] Testing Auth & Middleware negative/edge cases...');
         const edgeUsername = `deep_edge_${Date.now()}`;
-        const user = await authService.registerUser({
+        const user = await registerTestUser({
             name: 'Edge Case Tester',
             username: edgeUsername,
             password: 'StrongPassword123!',

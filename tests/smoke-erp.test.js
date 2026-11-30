@@ -24,6 +24,7 @@ const { authMiddleware } = require('../src/shared/middlewares/auth.middleware');
 const User = require('../src/modules/users/user');
 const RefreshToken = require('../src/modules/auth/refreshToken');
 const authService = require('../src/modules/auth/auth.service');
+const { registerTestUser } = require('./helpers/register-test-user');
 
 const Cashbox = require('../src/modules/treasury/cashbox');
 const Product = require('../src/modules/inventory/product');
@@ -88,7 +89,7 @@ async function runTests() {
 
         console.log('[3/6] Testing Auth (bcrypt, JWT, refresh, logout, middleware)...');
         const uniqueUser = `smoke_user_${Date.now()}`;
-        const registered = await authService.registerUser({
+        const registered = await registerTestUser({
             name: 'Smoke Tester',
             username: uniqueUser,
             password: 'Password123!',
