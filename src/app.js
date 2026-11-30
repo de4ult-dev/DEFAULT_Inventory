@@ -3,8 +3,17 @@ const helmet = require('helmet');
 const cors = require('cors');
 const morgan = require('morgan');
 
+
 // 1. استورد ملف راوتات الـ auth (عدّل المسار حسب مكان الملف عندك، مثلاً ./routes/auth.routes)
 const authRoutes = require('./modules/auth/auth.routes');
+const chatRoutes = require('./modules/chat/chat.routes');
+const customersRoutes = require('./modules/customers/customers.routes');
+const productsRoutes = require('./modules/products/products.routes');
+const suppliersRoutes = require('./modules/suppliers/suppliers.routes');
+const containersRoutes = require('./modules/containers/containers.routes');
+const exchangesRoutes = require('./modules/exchanges/exchanges.routes');
+const transfersRoutes = require('./modules/transfers/transfers.routes');
+const dashboardRoutes = require('./modules/dashboards/dashboard.routes');
 
 const app = express();
 
@@ -23,6 +32,15 @@ app.get('/health', (req, res) => {
 
 // 2. ركّب الراوت على /api/auth قبل الـ 404 handler
 app.use('/api/auth', authRoutes);
+
+app.use('/api/chat', chatRoutes);
+app.use('/api/customers', customersRoutes);
+app.use('/api/products', productsRoutes);
+app.use('/api/suppliers', suppliersRoutes);
+app.use('/api/containers', containersRoutes);
+app.use('/api/exchanges', exchangesRoutes);
+app.use('/api/transfers', transfersRoutes);
+app.use('/api/dashboard', dashboardRoutes);
 
 app.use((req, res) => {
   res.status(404).json({ success: false, message: 'Route not found' });

@@ -18,6 +18,11 @@ const supplierSchema = new mongoose.Schema(
             enum: ['USD', 'Kz'],
             default: 'Kz',
         },
+        city: {
+            type: String,
+            trim: true,
+            default: '',
+        },
         phone: {
             type: String,
             trim: true,

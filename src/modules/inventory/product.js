@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 
 const productSchema = new mongoose.Schema(
     {
+        embedding: { type: [Number], select: false, default: undefined },
         sku: {
             type: String,
             required: [true, 'SKU is required'],
@@ -13,6 +14,11 @@ const productSchema = new mongoose.Schema(
             type: String,
             required: [true, 'Product name is required'],
             trim: true,
+        },
+        category: {
+            type: String,
+            trim: true,
+            default: 'General',
         },
         currency: {
             type: String,
@@ -52,7 +58,22 @@ const productSchema = new mongoose.Schema(
 );
 
 productSchema.index({ name: 1 });
+productSchema.index({ category: 1 });
 productSchema.index({ currency: 1, isActive: 1 });
 productSchema.index({ isActive: 1 });
+const { embedPassage } = require('../../shared/services/embedding.service');
 
+productSchema.pre('save', async function () {
+    if (!this.isNew && !this.isModified('name')) return;
+    const vec = await embedPassage(this.name);
+    this.embedding = vec || undefined;
+});
+
+productSchema.pre(['findOneAndUpdate', 'updateOne'], async function () {
+    const u = this.getUpdate() || {};
+    const name = (u.$set && u.$set.name) || u.name;
+    if (!name) return;
+    const vec = await embedPassage(name);
+    if (vec) this.set({ embedding: vec });
+});
 module.exports = mongoose.model('Product', productSchema);

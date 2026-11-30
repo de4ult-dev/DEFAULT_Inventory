@@ -1,0 +1,16 @@
+const express = require('express');
+const router = express.Router();
+const ctrl = require('./suppliers.controller');
+const { authMiddleware, authorizeRoles } = require('../../shared/middlewares/auth.middleware');
+
+const WRITE_ROLES = ['SUPER_ADMIN', 'MANAGER', 'ACCOUNTANT'];
+
+router.use(authMiddleware);
+
+router.get('/', ctrl.list);
+router.get('/:id', ctrl.getOne);
+router.post('/', authorizeRoles(...WRITE_ROLES), ctrl.create);
+router.put('/:id', authorizeRoles(...WRITE_ROLES), ctrl.update);
+router.patch('/:id/status', authorizeRoles(...WRITE_ROLES), ctrl.setStatus);
+
+module.exports = router;

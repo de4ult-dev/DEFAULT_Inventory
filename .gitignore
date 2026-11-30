@@ -28,3 +28,12 @@ Thumbs.db
 # Temporary files
 *.tmp
 *.bak
+
+
+.model-cache
+.env
+node_modules/
+.model-cache/
+embed-test*.js
+seed-demo.js
+scripts/seed-invoice-items.js

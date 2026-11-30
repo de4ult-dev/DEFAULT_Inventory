@@ -1,0 +1,160 @@
+const Customer = require('../customers/customer');
+const Product = require('../inventory/product');
+const Invoice = require('../invoices/invoice');
+const InvoiceItem = require('../invoices/invoiceItems');
+const { getDashboardSummary } = require('./dashboard.service');
+
+const LOW_STOCK = 5; // same threshold as the Products page
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const r2 = (n) => Math.round((n || 0) * 100) / 100;
+const pad = (n) => String(n).padStart(2, '0');
+const dayKey = (d) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+const monthKey = (d) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}`;
+
+// period -> { from, to, buckets[] , prevFrom }
+function buildPeriod(period) {
+  const now = new Date();
+  const todayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const buckets = [];
+  let from;
+  let unit = 'month';
+  if (period === '7D' || period === '1M') {
+    unit = 'day';
+    const n = period === '7D' ? 7 : 30;
+    from = new Date(todayUtc.getTime() - (n - 1) * 86400000);
+    for (let i = 0; i < n; i++) {
+      const d = new Date(from.getTime() + i * 86400000);
+      buckets.push({ key: dayKey(d), label: period === '7D' ? `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}` : `${d.getUTCDate()}/${d.getUTCMonth() + 1}` });
+    }
+  } else {
+    const n = { '3M': 3, '6M': 6, '1Y': 12 }[period];
+    from = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - (n - 1), 1));
+    for (let i = 0; i < n; i++) {
+      const d = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth() + i, 1));
+      buckets.push({ key: monthKey(d), label: MONTHS[d.getUTCMonth()] });
+    }
+  }
+  const to = new Date(todayUtc.getTime() + 86400000 - 1);
+  const span = to.getTime() - from.getTime() + 1;
+  const prevFrom = new Date(from.getTime() - span);
+  return { from, to, prevFrom, unit, buckets };
+}
+
+function sumInvoices(list) {
+  return list.reduce((a, i) => ({ usd: a.usd + (i.totals?.usd || 0), kz: a.kz + (i.totals?.kz || 0) }), { usd: 0, kz: 0 });
+}
+
+function pctChange(cur, prev) {
+  if (!prev) return cur > 0 ? 100 : 0;
+  return Math.round(((cur - prev) / prev) * 1000) / 10;
+}
+
+const INV_STATUS = { PAID: 'Paid', PARTIAL: 'Partial', UNPAID: 'Unpaid' };
+
+// GET /api/dashboard?period=7D|1M|3M|6M|1Y   (default 6M)
+async function overview(req, res, next) {
+  try {
+    const period = ['7D', '1M', '3M', '6M', '1Y'].includes(String(req.query.period).toUpperCase())
+      ? String(req.query.period).toUpperCase() : '6M';
+    const { from, to, prevFrom, unit, buckets } = buildPeriod(period);
+
+    const live = { status: { $ne: 'CANCELLED' } };
+    const [periodInv, prevInv, pendingInv, customersActive, products, recent] = await Promise.all([
+      Invoice.find({ ...live, date: { $gte: from, $lte: to } }).select('totals date').lean(),
+      Invoice.find({ ...live, date: { $gte: prevFrom, $lt: from } }).select('totals').lean(),
+      Invoice.find({ status: { $in: ['UNPAID', 'PARTIAL'] } }).select('remainingAmount').lean(),
+      Customer.find({ isActive: { $ne: false } }).select('createdAt').lean(),
+      Product.find({ isActive: { $ne: false } }).select('stock').lean(),
+      Invoice.find({ status: { $ne: 'CANCELLED' } }).sort({ date: -1, createdAt: -1 }).limit(5).lean(),
+    ]);
+
+    // stat cards
+    const rev = sumInvoices(periodInv);
+    const prevRev = sumInvoices(prevInv);
+    const startOfMonth = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1));
+    const units = products.reduce((s, p) => s + (p.stock?.available || 0), 0);
+    const lowStock = products.filter((p) => (p.stock?.available || 0) <= LOW_STOCK).length;
+    const pend = pendingInv.reduce(
+      (a, i) => ({ usd: a.usd + (i.remainingAmount?.usd || 0), kz: a.kz + (i.remainingAmount?.kz || 0) }),
+      { usd: 0, kz: 0 }
+    );
+
+    // chart
+    const map = new Map(buckets.map((b) => [b.key, { label: b.label, key: b.key, usd: 0, kz: 0 }]));
+    for (const inv of periodInv) {
+      const k = unit === 'day' ? dayKey(new Date(inv.date)) : monthKey(new Date(inv.date));
+      const b = map.get(k);
+      if (b) { b.usd += inv.totals?.usd || 0; b.kz += inv.totals?.kz || 0; }
+    }
+    const chart = [...map.values()].map((b) => ({ ...b, usd: r2(b.usd), kz: r2(b.kz) }));
+
+    // top products (by units sold in the period)
+    let topProducts = [];
+    const ids = (await Invoice.find({ ...live, date: { $gte: from, $lte: to } }).select('_id').lean()).map((i) => i._id);
+    if (ids.length) {
+      const agg = await InvoiceItem.aggregate([
+        { $match: { invoiceId: { $in: ids } } },
+        { $group: {
+            _id: '$productId',
+            name: { $first: '$nameSnapshot' },
+            sku: { $first: '$skuSnapshot' },
+            sold: { $sum: '$quantity' },
+            revenueUsd: { $sum: { $cond: [{ $eq: ['$currency', 'USD'] }, '$lineTotal', 0] } },
+            revenueKz: { $sum: { $cond: [{ $eq: ['$currency', 'Kz'] }, '$lineTotal', 0] } },
+        } },
+        { $sort: { sold: -1 } },
+        { $limit: 5 },
+      ]);
+      const max = agg.length ? agg[0].sold : 0;
+      topProducts = agg.map((a) => ({
+        productId: String(a._id),
+        name: a.name,
+        sku: a.sku,
+        sold: a.sold,
+        revenueUsd: r2(a.revenueUsd),
+        revenueKz: r2(a.revenueKz),
+        pct: max ? Math.round((a.sold / max) * 100) : 0,
+      }));
+    }
+
+    const recentInvoices = recent.map((i) => ({
+      id: i.number,
+      invoiceId: String(i._id),
+      customer: i.customerNameSnapshot,
+      date: i.date ? new Date(i.date).toISOString().slice(0, 10) : '',
+      amountUsd: i.totals?.usd || 0,
+      amountKz: i.totals?.kz || 0,
+      status: INV_STATUS[i.status] || i.status,
+    }));
+
+    res.json({
+      success: true,
+      data: {
+        period,
+        stats: {
+          totalRevenue: { usd: r2(rev.usd), kz: r2(rev.kz), changePct: pctChange(rev.usd, prevRev.usd) },
+          activeCustomers: {
+            count: customersActive.length,
+            newThisMonth: customersActive.filter((c) => c.createdAt >= startOfMonth).length,
+          },
+          productsInStock: { units: r2(units), products: products.length, lowStock },
+          pendingInvoices: { count: pendingInv.length, amountUsd: r2(pend.usd), amountKz: r2(pend.kz) },
+        },
+        chart,
+        topProducts,
+        recentInvoices,
+      },
+    });
+  } catch (e) { next(e); }
+}
+
+// GET /api/dashboard/summary?from=&to=   (the original financial summary)
+async function summary(req, res, next) {
+  try {
+    const { from, to } = req.query;
+    const data = await getDashboardSummary({ from, to });
+    res.json({ success: true, data });
+  } catch (e) { next(e); }
+}
+
+module.exports = { overview, summary };
