@@ -14,12 +14,13 @@ const containersRoutes = require('./modules/containers/containers.routes');
 const exchangesRoutes = require('./modules/exchanges/exchanges.routes');
 const transfersRoutes = require('./modules/transfers/transfers.routes');
 const dashboardRoutes = require('./modules/dashboards/dashboard.routes');
+const whatsappRoutes = require('./modules/whatsapp/whatsapp.routes');
 
 const app = express();
 
 app.use(helmet());
 app.use(cors());
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({ limit: '10mb', verify: (req, res, buf) => { req.rawBody = buf; } }));
 app.use(express.urlencoded({ extended: true }));
 
 if (process.env.NODE_ENV !== 'test') {
@@ -41,6 +42,7 @@ app.use('/api/containers', containersRoutes);
 app.use('/api/exchanges', exchangesRoutes);
 app.use('/api/transfers', transfersRoutes);
 app.use('/api/dashboard', dashboardRoutes);
+app.use('/api/whatsapp', whatsappRoutes);
 
 app.use((req, res) => {
   res.status(404).json({ success: false, message: 'Route not found' });
