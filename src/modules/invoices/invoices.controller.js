@@ -182,4 +182,4 @@ async function cancel(req, res, next) {
   } catch (e) { next(e); }
 }
 
-module.exports = { list, getOne, create, cancel };
+module.exports = { list, getOne, create, cancel, toDto, returnedMap };

@@ -141,4 +141,4 @@ async function cancel(req, res, next) {
   } catch (e) { next(e); }
 }
 
-module.exports = { categories, list, getOne, create, cancel };
+module.exports = { categories, list, getOne, create, cancel, toDto };
