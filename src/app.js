@@ -28,10 +28,20 @@ const purchasesRoutes = require('./modules/purchasing/purchases.routes');
 const auditRoutes = require('./modules/audit/audit.routes');
 const whatsappRoutes = require('./modules/whatsapp/whatsapp.routes');
 
+const { corsOptions } = require('./shared/config/cors');
+const { buildLimiters } = require('./shared/middlewares/rateLimit');
+
 const app = express();
+const limiters = buildLimiters();
+
+// Behind a proxy or load balancer set TRUST_PROXY (e.g. 1) so rate limits see the real client IP.
+if (process.env.TRUST_PROXY) {
+  const t = process.env.TRUST_PROXY;
+  app.set('trust proxy', /^\d+$/.test(t) ? Number(t) : t === 'true' ? true : t);
+}
 
 app.use(helmet());
-app.use(cors());
+app.use(cors(corsOptions()));
 app.use(express.json({ limit: '10mb', verify: (req, res, buf) => { req.rawBody = buf; } }));
 app.use(express.urlencoded({ extended: true }));
 
@@ -44,6 +54,11 @@ app.get('/health', (req, res) => {
 });
 
 // 2. ركّب الراوت على /api/auth قبل الـ 404 handler
+app.use('/api', (req, res, next) => (req.path.startsWith('/whatsapp') ? next() : limiters.api(req, res, next)));
+app.use('/api/auth/login', limiters.login);
+app.use('/api/auth/signup', limiters.signup);
+app.use('/api/auth/forgot-password', limiters.passwordReset);
+app.use('/api/auth/reset-password', limiters.passwordReset);
 app.use('/api/auth', authRoutes);
 
 app.use('/api/chat', chatRoutes);
