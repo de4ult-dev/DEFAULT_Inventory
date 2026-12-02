@@ -253,6 +253,7 @@ async function createInvoice({
     notes = '',
     performedBy = null,
     date = new Date(),
+    dueDate = null,
     userRole = null,
 }) {
     if (!Array.isArray(items) || items.length === 0) {
@@ -381,6 +382,7 @@ async function createInvoice({
             customerNameSnapshot: customer ? customer.name : 'Walk-in Customer',
             type: resolvedType,
             date,
+            dueDate: dueDate || null,
             totals: finalTotals,
             paidAmount: { usd: 0, kz: 0 },
             remainingAmount: { usd: finalTotals.usd, kz: finalTotals.kz },
@@ -509,7 +511,7 @@ async function cancelInvoice({ invoiceId, reason = '', performedBy = null, date 
         if (inv.status === 'CANCELLED') throw httpErr(400, `Invoice ${inv.number} is already cancelled.`);
 
         const ReturnInvoice = require('../returns/returnInvoice');
-        const returned = await ReturnInvoice.countDocuments({ invoiceId: inv._id }).session(session);
+        const returned = await ReturnInvoice.countDocuments({ invoiceId: inv._id, status: { $ne: 'CANCELLED' } }).session(session);
         if (returned > 0) {
             throw httpErr(400, `Invoice ${inv.number} already has returns, so it cannot be cancelled.`);
         }

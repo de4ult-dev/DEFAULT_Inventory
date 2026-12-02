@@ -107,7 +107,8 @@ function requirementFor(req) {
   const cancels = /\/cancel$/.test(path);
   let level = isRead ? 'VIEW' : 'EDIT';
   if (cancels) level = 'FULL';
-  const posted = POSTED_MODULES.has(mod) && (cancels || method === 'PUT' || method === 'PATCH' || method === 'DELETE');
+  const isDraft = /\/drafts(\/|$)/.test(path);
+  const posted = !isDraft && POSTED_MODULES.has(mod) && (cancels || method === 'PUT' || method === 'PATCH' || method === 'DELETE');
   return { module: mod, level, posted };
 }
 

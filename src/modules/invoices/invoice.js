@@ -29,6 +29,11 @@ const invoiceSchema = new mongoose.Schema(
       required: true,
       default: Date.now,
     },
+    // When the customer should pay (optional). Used for "overdue N days".
+    dueDate: {
+      type: Date,
+      default: null,
+    },
     // Independent totals per currency (no auto-conversion between USD and Kz)
     totals: {
       usd: { type: Number, default: 0, min: 0 },

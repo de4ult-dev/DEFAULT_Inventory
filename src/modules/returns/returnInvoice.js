@@ -107,6 +107,13 @@ const returnInvoiceSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    status: {
+      type: String,
+      enum: ['POSTED', 'CANCELLED'],
+      default: 'POSTED',
+    },
+    cancelReason: { type: String, trim: true, default: '' },
+    cancelledAt: { type: Date, default: null },
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',

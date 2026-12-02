@@ -5,6 +5,11 @@ const Payment = require('./payment');
 const { createInvoice, cancelInvoice } = require('./invoice.service');
 const ReturnInvoice = require('../returns/returnInvoice');
 const { getReturnedQtyByProduct } = require('../returns/returns.service');
+const InvoiceDraft = require('./invoiceDraft');
+const Customer = require('../customers/customer');
+const Product = require('../inventory/product');
+const { canOverridePrice } = require('../../shared/utils/pricePermission');
+const { makeDraftHandlers, baseDto, httpErr } = require('../../shared/utils/drafts');
 
 const fail = (res, code, message) => res.status(code).json({ success: false, message });
 const validId = (id) => mongoose.Types.ObjectId.isValid(id);
@@ -12,6 +17,7 @@ const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const day = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '');
 const STATUS = { PAID: 'Paid', UNPAID: 'Unpaid', PARTIAL: 'Partial', CANCELLED: 'Cancelled', RETURNED: 'Returned' };
 
+const startOfDay = (d) => Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
 const r2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 
 // Two currencies, never added together: every money field is { usd, kz }.
@@ -35,9 +41,18 @@ function toDto(inv, returned = { usd: 0, kz: 0 }) {
   else if (open.usd === 0 && open.kz === 0) status = 'PAID';
   else if (collected.usd > 0 || collected.kz > 0) status = 'PARTIAL';
   else status = 'UNPAID';
+  // Overdue: still owes something (net of returns) and the due date has passed.
+  let overdueDays = 0;
+  if (inv.dueDate && inv.status !== 'CANCELLED' && (open.usd > 0 || open.kz > 0)) {
+    const diff = Math.floor((startOfDay(new Date()) - startOfDay(new Date(inv.dueDate))) / 86400000);
+    if (diff > 0) overdueDays = diff;
+  }
   return {
     id: String(inv._id),
     number: inv.number,
+    dueDate: inv.dueDate ? day(inv.dueDate) : null,
+    overdue: overdueDays > 0,
+    overdueDays,
     customerId: inv.customerId ? String(inv.customerId) : null,
     customer: inv.customerNameSnapshot,
     walkIn: !inv.customerId,
@@ -61,7 +76,7 @@ async function returnedMap(ids) {
   const out = {};
   if (!ids.length) return out;
   const rows = await ReturnInvoice.aggregate([
-    { $match: { invoiceId: { $in: ids } } },
+    { $match: { invoiceId: { $in: ids }, status: { $ne: 'CANCELLED' } } },
     { $group: { _id: '$invoiceId', usd: { $sum: '$totals.usd' }, kz: { $sum: '$totals.kz' } } },
   ]);
   for (const r of rows) out[String(r._id)] = { usd: r.usd, kz: r.kz };
@@ -81,7 +96,7 @@ const paymentDto = (p) => ({
 // GET /api/invoices?search=&status=paid|unpaid|partial|cancelled&type=&customerId=&from=&to=
 async function list(req, res, next) {
   try {
-    const { search, status, type, customerId, from, to } = req.query;
+    const { search, status, type, customerId, from, to, overdue } = req.query;
     const q = {};
     const s = String(status || '').toUpperCase();
     const wantStatus = ['PAID', 'UNPAID', 'PARTIAL', 'CANCELLED', 'RETURNED'].includes(s) ? STATUS[s] : null;
@@ -101,6 +116,7 @@ async function list(req, res, next) {
     const ret = await returnedMap(rows.map((r) => r._id));
     let data = rows.map((r) => toDto(r, ret[String(r._id)]));
     if (wantStatus) data = data.filter((d) => d.status === wantStatus);
+    if (overdue === 'true') data = data.filter((d) => d.overdue);
     res.json({ success: true, total: data.length, data });
   } catch (e) { next(e); }
 }
@@ -150,6 +166,12 @@ async function create(req, res, next) {
       if (!p || !validId(p.cashboxId)) return fail(res, 400, 'Each payment needs a valid cashboxId.');
     }
     const date = b.date && !isNaN(new Date(b.date)) ? new Date(b.date) : new Date();
+    let dueDate = null;
+    if (b.dueDate !== undefined && b.dueDate !== null && b.dueDate !== '') {
+      if (isNaN(new Date(b.dueDate))) return fail(res, 400, 'Invalid dueDate.');
+      dueDate = new Date(b.dueDate);
+      if (startOfDay(dueDate) < startOfDay(date)) return fail(res, 400, 'dueDate cannot be before the invoice date.');
+    }
     const out = await createInvoice({
       customerId: b.customerId || null,
       isWalkIn: !b.customerId || b.isWalkIn === true,
@@ -160,6 +182,7 @@ async function create(req, res, next) {
       notes: b.notes || '',
       performedBy: req.user._id,
       date,
+      dueDate,
       userRole: req.user.role,
     });
     res.status(201).json({
@@ -182,4 +205,79 @@ async function cancel(req, res, next) {
   } catch (e) { next(e); }
 }
 
-module.exports = { list, getOne, create, cancel, toDto, returnedMap };
+// ---- Drafts: saved invoices that are not posted yet ----
+async function cleanDraft(b, user) {
+  if (b.customerId && !validId(b.customerId)) throw httpErr(400, 'Invalid customerId.');
+  if (!Array.isArray(b.items) || b.items.length === 0) throw httpErr(400, 'A draft needs at least one item.');
+  const type = String(b.type || 'CASH').toUpperCase();
+  if (!['CASH', 'CREDIT', 'WHOLESALE', 'MIXED'].includes(type)) throw httpErr(400, 'Invalid invoice type.');
+  if (!b.customerId && type === 'CREDIT') throw httpErr(400, 'CREDIT invoices are not allowed for walk-in (unregistered) customers.');
+  if (b.customerId) {
+    const c = await Customer.findById(b.customerId).lean();
+    if (!c) throw httpErr(404, 'Customer not found.');
+    if (c.isActive === false) throw httpErr(400, `Customer "${c.name}" is inactive.`);
+  }
+  const items = [];
+  for (const it of b.items) {
+    if (!it || !validId(it.productId)) throw httpErr(400, 'Each item needs a valid productId.');
+    if (!(Number(it.quantity) > 0)) throw httpErr(400, 'Each item needs a quantity greater than zero.');
+    if (!(await Product.exists({ _id: it.productId }))) throw httpErr(404, `Product not found: ${it.productId}`);
+    const hasPrice = it.unitPrice !== undefined && it.unitPrice !== null;
+    // Same rule as a real invoice: a custom price is decided by the saver's role only.
+    if (hasPrice && !canOverridePrice(user.role)) throw httpErr(403, 'Custom unitPrice is not permitted for your role.');
+    if (hasPrice && !(Number(it.unitPrice) >= 0)) throw httpErr(400, 'unitPrice cannot be negative.');
+    items.push({ productId: it.productId, quantity: Number(it.quantity), unitPrice: hasPrice ? Number(it.unitPrice) : null });
+  }
+  const out = { customerId: b.customerId || null, type, priceList: b.priceList || null, items, notes: String(b.notes || '') };
+  for (const k of ['date', 'dueDate']) {
+    if (b[k] === undefined || b[k] === null || b[k] === '') { out[k] = null; continue; }
+    if (isNaN(new Date(b[k]))) throw httpErr(400, `Invalid ${k}.`);
+    out[k] = new Date(b[k]);
+  }
+  if (out.date && out.dueDate && startOfDay(out.dueDate) < startOfDay(out.date)) throw httpErr(400, 'dueDate cannot be before the invoice date.');
+  return out;
+}
+
+const draftDto = (d) => ({
+  ...baseDto(d),
+  customerId: d.customerId ? String(d.customerId) : null,
+  type: d.type,
+  priceList: d.priceList || null,
+  date: day(d.date) || null,
+  dueDate: day(d.dueDate) || null,
+  notes: d.notes || '',
+  items: (d.items || []).map((i) => ({ productId: String(i.productId), quantity: i.quantity, unitPrice: i.unitPrice === undefined ? null : i.unitPrice })),
+});
+
+const drafts = makeDraftHandlers({
+  Model: InvoiceDraft,
+  label: 'Invoice',
+  clean: cleanDraft,
+  toDto: draftDto,
+  // body: { payments?, date?, dueDate? }. Everything is checked again now, by the normal invoice service.
+  async post(d, body, user) {
+    const payments = Array.isArray(body.payments) ? body.payments : [];
+    for (const p of payments) if (!p || !validId(p.cashboxId)) throw httpErr(400, 'Each payment needs a valid cashboxId.');
+    const date = body.date && !isNaN(new Date(body.date)) ? new Date(body.date) : (d.date || new Date());
+    const dueDate = body.dueDate && !isNaN(new Date(body.dueDate)) ? new Date(body.dueDate) : (d.dueDate || null);
+    const out = await createInvoice({
+      customerId: d.customerId ? String(d.customerId) : null,
+      isWalkIn: !d.customerId,
+      type: d.type,
+      priceList: d.priceList,
+      items: d.items.map((i) => ({ productId: i.productId, quantity: i.quantity, ...(i.unitPrice !== null && i.unitPrice !== undefined ? { unitPrice: i.unitPrice } : {}) })),
+      payments,
+      notes: d.notes,
+      performedBy: user._id,
+      date,
+      dueDate,
+      userRole: user.role,
+    });
+    return {
+      documentId: out.invoice._id,
+      document: { ...toDto(out.invoice), items: out.items.map(itemDto), payments: out.payments.map(paymentDto) },
+    };
+  },
+});
+
+module.exports = { list, getOne, create, cancel, toDto, returnedMap, drafts };

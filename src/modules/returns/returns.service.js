@@ -4,7 +4,8 @@ const Product = require('../inventory/product');
 const Cashbox = require('../treasury/cashbox');
 const Invoice = require('../invoices/invoice');
 const InvoiceItem = require('../invoices/invoiceItems');
-const { receiveStock } = require('../inventory/inventory.service');
+const { receiveStock, deductStock } = require('../inventory/inventory.service');
+const CashMove = require('../treasury/cashMove');
 const { recordCashMovement } = require('../treasury/treasury.service');
 const { runInTransaction } = require('../../shared/utils/transaction');
 const { addMoney, subMoney, mulMoney, toDecimal } = require('../../shared/utils/money');
@@ -97,7 +98,7 @@ function httpErr(statusCode, message) {
 
 /** Quantity already returned per product for one invoice: { productId: qty } */
 async function getReturnedQtyByProduct(invoiceId, session = null) {
-    const q = ReturnInvoice.find({ invoiceId });
+    const q = ReturnInvoice.find({ invoiceId, status: { $ne: 'CANCELLED' } });
     if (session) q.session(session);
     const docs = await q;
     const out = {};
@@ -434,7 +435,104 @@ async function createReturnInvoice({
     });
 }
 
+/**
+ * Cancels a posted return. All or nothing:
+ * - takes the returned goods back out of the bucket they went into (refused if that stock is gone),
+ * - puts every cash refund back into the cashbox it came from,
+ * - gives back to the customer's account whatever the return had credited (net position changes by the credited amount).
+ * The invoice itself is never edited: its "returned" figure simply stops counting this return.
+ */
+async function cancelReturnInvoice({ returnId, reason = '', performedBy = null, date = new Date() }) {
+    return runInTransaction(async (session) => {
+        const ret = await ReturnInvoice.findById(returnId).session(session);
+        if (!ret) throw httpErr(404, 'Return not found.');
+        if (ret.status === 'CANCELLED') throw httpErr(400, `Return ${ret.number} is already cancelled.`);
+
+        const note = String(reason || '').trim() || `Cancelled return ${ret.number}`;
+        const before = { status: ret.status, totals: ret.totals, refundedAmount: ret.refundedAmount, creditedAmount: ret.creditedAmount };
+
+        // 1. Stock out again.
+        for (const it of ret.items) {
+            try {
+                await deductStock({
+                    productId: it.productId,
+                    quantity: it.quantity,
+                    unitCost: it.unitCostSnapshot || 0,
+                    currency: it.currency,
+                    stockBucket: it.stockBucket,
+                    referenceType: 'ADJUSTMENT',
+                    referenceNumber: ret.number,
+                    reason: `${note} (return ${ret.number} cancelled)`,
+                    allowInactiveProduct: true,
+                    performedBy,
+                    date,
+                }, session);
+            } catch (e) {
+                if (e && e.statusCode && e.statusCode < 500) {
+                    throw httpErr(400, `Return ${ret.number} cannot be cancelled: ${e.message}`);
+                }
+                throw e;
+            }
+        }
+
+        // 2. Refunds back into the cashboxes they left.
+        const refunds = await CashMove.find({
+            referenceType: 'RETURN', referenceNumber: ret.number, category: 'RETURN_REFUND', direction: 'OUT',
+        }).session(session);
+        for (const m of refunds) {
+            await recordCashMovement({
+                cashboxId: m.cashboxId,
+                direction: 'IN',
+                amount: m.amount,
+                currency: m.currency,
+                category: 'REVERSAL',
+                referenceType: 'RETURN',
+                referenceId: ret._id,
+                referenceNumber: ret.number,
+                description: `${note} (refund paid back)`,
+                reason: note,
+                performedBy,
+                date,
+            }, session);
+        }
+
+        // 3. Customer account. Credit that the return created comes off first; the rest is debt again.
+        if (ret.customerId) {
+            const cust = await Customer.findById(ret.customerId).session(session);
+            if (cust) {
+                for (const k of ['usd', 'kz']) {
+                    let c = toDecimal(ret.creditedAmount[k]);
+                    if (c.lte(0)) continue;
+                    const credit = toDecimal(cust.creditBalances[k] || 0);
+                    const fromCredit = credit.lt(c) ? credit : c;
+                    if (fromCredit.gt(0)) {
+                        cust.creditBalances[k] = subMoney(cust.creditBalances[k], fromCredit.toNumber(), 2);
+                        c = c.minus(fromCredit);
+                    }
+                    if (c.gt(0)) cust.balances[k] = addMoney(cust.balances[k], c.toNumber(), 2);
+                }
+                await cust.save({ session });
+            }
+        }
+
+        ret.status = 'CANCELLED';
+        ret.cancelReason = note;
+        ret.cancelledAt = date;
+        await ret.save({ session });
+
+        await logAudit({
+            entityType: 'ReturnInvoice', entityId: ret._id, entityNumber: ret.number,
+            action: 'CANCEL', reason: note,
+            before, after: { status: 'CANCELLED', refundsPaidBack: refunds.length },
+            performedBy, timestamp: date,
+        }, session);
+
+        return { returnInvoice: ret };
+    });
+}
+
 module.exports = {
+    cancelReturnInvoice,
     createReturnInvoice,
     getReturnedQtyByProduct,
     convertWithManualRate,

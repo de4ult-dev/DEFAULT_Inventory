@@ -443,6 +443,7 @@ async function getCustomerStatement(customerId, { from = null, to = null } = {})
             totals: ret.totals,
             refunded: ret.refundedAmount,
             credited: ret.creditedAmount,
+            status: ret.status || 'POSTED',
             notes: ret.reason || '',
         })),
         ...payments.map((pmt) => ({

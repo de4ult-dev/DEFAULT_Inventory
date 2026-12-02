@@ -1,6 +1,13 @@
 const mongoose = require('mongoose');
 const ReturnInvoice = require('./returnInvoice');
-const { createReturnInvoice } = require('./returns.service');
+const { createReturnInvoice, cancelReturnInvoice } = require('./returns.service');
+const ReturnDraft = require('./returnDraft');
+const Invoice = require('../invoices/invoice');
+const Customer = require('../customers/customer');
+const Product = require('../inventory/product');
+const Cashbox = require('../treasury/cashbox');
+const { canOverridePrice } = require('../../shared/utils/pricePermission');
+const { makeDraftHandlers, baseDto, httpErr } = require('../../shared/utils/drafts');
 
 const fail = (res, code, message) => res.status(code).json({ success: false, message });
 const validId = (id) => mongoose.Types.ObjectId.isValid(id);
@@ -22,6 +29,9 @@ function toDto(r, withItems = false) {
     refunded: { usd: r.refundedAmount.usd, kz: r.refundedAmount.kz },
     credited: { usd: r.creditedAmount.usd, kz: r.creditedAmount.kz },
     reason: r.reason || '',
+    status: r.status || 'POSTED',
+    cancelReason: r.cancelReason || '',
+    cancelledAt: r.cancelledAt || null,
     itemsCount: (r.items || []).length,
   };
   if (withItems) {
@@ -37,8 +47,11 @@ function toDto(r, withItems = false) {
 // GET /api/returns?search=&customerId=&invoiceId=&from=&to=
 async function list(req, res, next) {
   try {
-    const { search, customerId, invoiceId, from, to } = req.query;
+    const { search, customerId, invoiceId, from, to, status } = req.query;
     const q = {};
+    const st = String(status || '').toUpperCase();
+    if (st === 'POSTED') q.status = { $ne: 'CANCELLED' };
+    if (st === 'CANCELLED') q.status = 'CANCELLED';
     if (customerId && validId(customerId)) q.customerId = customerId;
     if (invoiceId && validId(invoiceId)) q.invoiceId = invoiceId;
     if (from || to) {
@@ -106,4 +119,87 @@ async function create(req, res, next) {
   } catch (e) { next(e); }
 }
 
-module.exports = { list, getOne, create };
+// POST /api/returns/:id/cancel  body: { reason? }
+async function cancel(req, res, next) {
+  try {
+    if (!validId(req.params.id)) return fail(res, 400, 'Invalid return id.');
+    const out = await cancelReturnInvoice({
+      returnId: req.params.id,
+      reason: (req.body || {}).reason || '',
+      performedBy: req.user._id,
+    });
+    res.json({ success: true, data: toDto(out.returnInvoice, true) });
+  } catch (e) { next(e); }
+}
+
+// ---- Drafts: saved returns that are not posted yet ----
+async function cleanDraft(b, user) {
+  if (b.invoiceId && !validId(b.invoiceId)) throw httpErr(400, 'Invalid invoiceId.');
+  if (b.customerId && !validId(b.customerId)) throw httpErr(400, 'Invalid customerId.');
+  if (!Array.isArray(b.items) || b.items.length === 0) throw httpErr(400, 'A draft needs at least one item.');
+  if (b.invoiceId && !(await Invoice.exists({ _id: b.invoiceId }))) throw httpErr(404, 'Invoice not found.');
+  if (b.customerId && !(await Customer.exists({ _id: b.customerId }))) throw httpErr(404, 'Customer not found.');
+  const items = [];
+  for (const it of b.items) {
+    if (!it || !validId(it.productId)) throw httpErr(400, 'Each item needs a valid productId.');
+    if (!(Number(it.quantity) > 0)) throw httpErr(400, 'Each item needs a quantity greater than zero.');
+    if (!(await Product.exists({ _id: it.productId }))) throw httpErr(404, `Product not found: ${it.productId}`);
+    const hasPrice = it.unitPrice !== undefined && it.unitPrice !== null;
+    if (hasPrice && b.invoiceId) throw httpErr(400, 'A return from an invoice uses the invoice price; unitPrice cannot be set.');
+    if (hasPrice && !canOverridePrice(user.role)) throw httpErr(403, 'Custom unitPrice is not permitted for your role.');
+    items.push({
+      productId: it.productId, quantity: Number(it.quantity),
+      stockBucket: it.stockBucket === 'DAMAGED' ? 'DAMAGED' : 'AVAILABLE',
+      unitPrice: hasPrice ? Number(it.unitPrice) : null,
+    });
+  }
+  const refunds = [];
+  for (const r of Array.isArray(b.refunds) ? b.refunds : []) {
+    if (!r || !validId(r.cashboxId)) throw httpErr(400, 'Each refund needs a valid cashboxId.');
+    if (r.exchangeRate !== undefined && r.exchangeRate !== null) throw httpErr(400, 'Exchange rate is not allowed on returns.');
+    if (!(Number(r.amount) > 0)) throw httpErr(400, 'Refund amount must be greater than zero.');
+    if (!(await Cashbox.exists({ _id: r.cashboxId }))) throw httpErr(404, 'Refund cashbox not found.');
+    refunds.push({ cashboxId: r.cashboxId, amount: Number(r.amount), currency: r.currency || null, notes: String(r.notes || '') });
+  }
+  let date = null;
+  if (b.date !== undefined && b.date !== null && b.date !== '') {
+    if (isNaN(new Date(b.date))) throw httpErr(400, 'Invalid date.');
+    date = new Date(b.date);
+  }
+  return { invoiceId: b.invoiceId || null, customerId: b.customerId || null, priceList: b.priceList || null, items, refunds, reason: String(b.reason || ''), date };
+}
+
+const draftDto = (d) => ({
+  ...baseDto(d),
+  invoiceId: d.invoiceId ? String(d.invoiceId) : null,
+  customerId: d.customerId ? String(d.customerId) : null,
+  date: day(d.date) || null,
+  reason: d.reason || '',
+  items: (d.items || []).map((i) => ({ productId: String(i.productId), quantity: i.quantity, stockBucket: i.stockBucket, unitPrice: i.unitPrice === undefined ? null : i.unitPrice })),
+  refunds: (d.refunds || []).map((r) => ({ cashboxId: String(r.cashboxId), amount: r.amount, currency: r.currency || null, notes: r.notes || '' })),
+});
+
+const drafts = makeDraftHandlers({
+  Model: ReturnDraft,
+  label: 'Return',
+  clean: cleanDraft,
+  toDto: draftDto,
+  // body: { date? }. Posting runs the normal return service, with all its checks.
+  async post(d, body, user) {
+    const date = body.date && !isNaN(new Date(body.date)) ? new Date(body.date) : (d.date || new Date());
+    const out = await createReturnInvoice({
+      invoiceId: d.invoiceId ? String(d.invoiceId) : null,
+      customerId: d.customerId ? String(d.customerId) : null,
+      priceList: d.priceList,
+      items: d.items.map((i) => ({ productId: i.productId, quantity: i.quantity, stockBucket: i.stockBucket, ...(i.unitPrice !== null && i.unitPrice !== undefined ? { unitPrice: i.unitPrice } : {}) })),
+      refunds: d.refunds.map((r) => ({ cashboxId: r.cashboxId, amount: r.amount, currency: r.currency || undefined, notes: r.notes })),
+      reason: d.reason,
+      performedBy: user._id,
+      date,
+      userRole: user.role,
+    });
+    return { documentId: out.returnInvoice._id, document: toDto(out.returnInvoice, true) };
+  },
+});
+
+module.exports = { list, getOne, create, cancel, drafts };
