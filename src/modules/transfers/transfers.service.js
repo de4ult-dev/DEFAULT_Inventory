@@ -57,7 +57,7 @@ async function createTransfer({ customerId, productId, quantity, unitPrice = nul
 
 // PENDING -> COMPLETED: creates a CREDIT invoice for the customer (deducts main warehouse stock,
 // adds the amount to the customer's balance, checks the credit limit).
-async function completeTransfer({ transferId, performedBy = null, userRole = null, permissions = [], date = new Date() }) {
+async function completeTransfer({ transferId, performedBy = null, userRole = null, date = new Date() }) {
   // claim it so two clicks cannot create two invoices
   const claimed = await WorkerTransfer.findOneAndUpdate(
     { _id: transferId, status: 'PENDING', completing: { $ne: true } },
@@ -71,7 +71,6 @@ async function completeTransfer({ transferId, performedBy = null, userRole = nul
   }
 
   try {
-    const canCustomPrice = ['SUPER_ADMIN', 'MANAGER'].includes(userRole);
     const item = { productId: claimed.productId, quantity: claimed.quantity };
     if (claimed.unitPrice !== null && claimed.unitPrice !== undefined) item.unitPrice = claimed.unitPrice;
 
@@ -83,8 +82,6 @@ async function completeTransfer({ transferId, performedBy = null, userRole = nul
       notes: `Transfer ${claimed.number}`,
       performedBy,
       date,
-      allowCustomPrice: canCustomPrice,
-      permissions,
       userRole,
     });
 

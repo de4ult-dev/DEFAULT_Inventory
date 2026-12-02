@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const WorkerTransfer = require('./workerTransfer');
+const { canOverridePrice } = require('../../shared/utils/pricePermission');
 const { createTransfer, completeTransfer, cancelTransfer } = require('./transfers.service');
 
 const fail = (res, code, message) => res.status(code).json({ success: false, message });
@@ -65,7 +66,7 @@ async function create(req, res, next) {
     const qty = Number(b.quantity);
     if (!qty || qty <= 0) return fail(res, 400, 'quantity must be greater than zero.');
     const hasPrice = b.unitPrice !== undefined && b.unitPrice !== null && b.unitPrice !== '';
-    if (hasPrice && !['SUPER_ADMIN', 'MANAGER'].includes(req.user?.role)) {
+    if (hasPrice && !canOverridePrice(req.user?.role)) {
       return fail(res, 403, 'Only SUPER_ADMIN or MANAGER can set a custom unitPrice.');
     }
     const { transfer } = await createTransfer({
@@ -89,7 +90,6 @@ async function complete(req, res, next) {
       transferId: req.params.id,
       performedBy: req.user?._id || null,
       userRole: req.user?.role || null,
-      permissions: req.user?.permissions || [],
     });
     res.json({
       success: true,

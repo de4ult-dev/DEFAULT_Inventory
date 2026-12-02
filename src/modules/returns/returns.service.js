@@ -9,6 +9,7 @@ const { addMoney, subMoney, mulMoney, toDecimal } = require('../../shared/utils/
 const { assertValidCurrency, assertSameCurrency } = require('../../shared/utils/guards');
 const { getNextSequence } = require('../../shared/services/sequence.service');
 const { logAudit } = require('../../shared/services/audit.service');
+const { canOverridePrice } = require('../../shared/utils/pricePermission');
 
 function normalizeCurrency(curr) {
     if (!curr) return curr;
@@ -16,17 +17,6 @@ function normalizeCurrency(curr) {
     if (trimmed.toUpperCase() === 'USD') return 'USD';
     if (trimmed.toUpperCase() === 'KZ') return 'Kz';
     return trimmed;
-}
-
-function hasCustomPricePermission({ allowCustomPrice = false, permissions = [], userRole = null }) {
-    if (allowCustomPrice === true) return true;
-    if (Array.isArray(permissions) && (permissions.includes('OVERRIDE_PRICE') || permissions.includes('SET_UNIT_PRICE'))) {
-        return true;
-    }
-    if (userRole && ['ADMIN', 'MANAGER'].includes(String(userRole).toUpperCase())) {
-        return true;
-    }
-    return false;
 }
 
 /**
@@ -71,9 +61,9 @@ function convertWithManualRate(amount, fromCurrency, toCurrency, manualRate, dec
     };
 }
 
-function resolveReturnUnitPrice(product, priceList = 'CASH', explicitPrice = null, canOverridePrice = false) {
+function resolveReturnUnitPrice(product, priceList = 'CASH', explicitPrice = null, canOverride = false) {
     if (explicitPrice !== null && explicitPrice !== undefined) {
-        if (!canOverridePrice) {
+        if (!canOverride) {
             const err = new Error(`Custom unitPrice is not permitted for product ${product.sku}. Price must come from price list "${priceList}".`);
             err.statusCode = 403;
             throw err;
@@ -105,8 +95,6 @@ async function createReturnInvoice({
     reason = '',
     performedBy = null,
     date = new Date(),
-    allowCustomPrice = false,
-    permissions = [],
     userRole = null,
 }) {
     if (!Array.isArray(items) || items.length === 0) {
@@ -115,7 +103,7 @@ async function createReturnInvoice({
         throw err;
     }
 
-    const canOverridePrice = hasCustomPricePermission({ allowCustomPrice, permissions, userRole });
+    const canOverride = canOverridePrice(userRole);
 
     return runInTransaction(async (session) => {
         let customer = null;
@@ -160,7 +148,7 @@ async function createReturnInvoice({
             }
 
             const stockBucket = rawItem.stockBucket === 'DAMAGED' ? 'DAMAGED' : 'AVAILABLE';
-            const unitPrice = resolveReturnUnitPrice(product, effectivePriceList, rawItem.unitPrice, canOverridePrice);
+            const unitPrice = resolveReturnUnitPrice(product, effectivePriceList, rawItem.unitPrice, canOverride);
             const cleanQty = qtyDec.toDecimalPlaces(6).toNumber();
             const lineTotal = mulMoney(cleanQty, unitPrice, 2);
 
