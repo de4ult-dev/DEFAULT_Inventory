@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const Collection = require('./collection');
 const Customer = require('../customers/customer');
 const Cashbox = require('../treasury/cashbox');
@@ -202,6 +203,7 @@ async function createCollection({
 
         await customer.save({ session });
 
+        const collectionId = new mongoose.Types.ObjectId();
         const finalAllocations = [];
         if (applyMode === 'SPECIFIC_INVOICES' && Array.isArray(allocations) && allocations.length > 0) {
             let allocatedSum = toDecimal(0);
@@ -255,6 +257,7 @@ async function createCollection({
                         {
                             number: await getNextSequence('PAYMENT', 'PAY', session),
                             invoiceId: invoice._id,
+                            collectionId,
                             customerId: customer._id,
                             cashboxId: cashbox._id,
                             invoiceCurrency: debtCurrency,
@@ -284,6 +287,7 @@ async function createCollection({
         const [collectionDoc] = await Collection.create(
             [
                 {
+                    _id: collectionId,
                     number: receiptNumber,
                     customerId: customer._id,
                     customerNameSnapshot: customer.name,
@@ -411,6 +415,20 @@ async function cancelCollection({
         }
 
         await customer.save({ session });
+
+        // Take the money back off the invoices it was allocated to.
+        for (const alloc of collectionDoc.allocations || []) {
+            const invoice = await Invoice.findById(alloc.invoiceId).session(session);
+            if (!invoice) continue;
+            const key = alloc.currency === 'USD' ? 'usd' : 'kz';
+            invoice.paidAmount[key] = subMoney(invoice.paidAmount[key], alloc.amountSettled, 2);
+            invoice.remainingAmount[key] = addMoney(invoice.remainingAmount[key], alloc.amountSettled, 2);
+            if (invoice.status !== 'CANCELLED') {
+                invoice.status = computeInvoiceStatus(invoice.totals, invoice.remainingAmount);
+            }
+            await invoice.save({ session });
+        }
+        await Payment.deleteMany({ collectionId: collectionDoc._id }).session(session);
 
         collectionDoc.status = 'CANCELLED';
         await collectionDoc.save({ session });

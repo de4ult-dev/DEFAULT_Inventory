@@ -518,6 +518,9 @@ async function cancelInvoice({ invoiceId, reason = '', performedBy = null, date 
         const before = { status: inv.status, paidAmount: inv.paidAmount, remainingAmount: inv.remainingAmount };
 
         const pays = await Payment.find({ invoiceId: inv._id }).session(session);
+        if (pays.some((p) => p.collectionId)) {
+            throw httpErr(400, `Invoice ${inv.number} was paid through a customer collection. Cancel that collection first.`);
+        }
         const settled = { usd: toDecimal(0), kz: toDecimal(0) };
         for (const p of pays) {
             const k = p.invoiceCurrency === 'USD' ? 'usd' : 'kz';
@@ -568,6 +571,15 @@ async function cancelInvoice({ invoiceId, reason = '', performedBy = null, date 
             if (cust) {
                 cust.balances.usd = subMoney(cust.balances.usd, inv.remainingAmount.usd, 2);
                 cust.balances.kz = subMoney(cust.balances.kz, inv.remainingAmount.kz, 2);
+                // Money the customer paid on account (collections) can now exceed what they owe:
+                // keep it as customer credit instead of a negative balance.
+                for (const k of ['usd', 'kz']) {
+                    if (toDecimal(cust.balances[k]).lt(0)) {
+                        const excess = toDecimal(cust.balances[k]).abs().toDecimalPlaces(2).toNumber();
+                        cust.creditBalances[k] = addMoney(cust.creditBalances[k], excess, 2);
+                        cust.balances[k] = 0;
+                    }
+                }
                 await cust.save({ session });
             }
         }

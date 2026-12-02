@@ -13,6 +13,12 @@ const paymentSchema = new mongoose.Schema(
       ref: 'Invoice',
       default: null,
     },
+    // Set when this payment is an allocation of a customer collection (not a direct invoice payment)
+    collectionId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Collection',
+      default: null,
+    },
     customerId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Customer',
