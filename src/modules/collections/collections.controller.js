@@ -105,6 +105,9 @@ async function create(req, res, next) {
         ...toDto(out.collection),
         customerBalance: { usd: out.customer.balances.usd, kz: out.customer.balances.kz },
         customerCredit: { usd: out.customer.creditBalances.usd, kz: out.customer.creditBalances.kz },
+        // More than the customer owed in that currency: the extra is kept as credit in the same currency.
+        overpayment: out.overpayment || null,
+        warnings: out.overpayment ? [out.overpayment.hadDebt ? 'OVERPAYMENT_KEPT_AS_CREDIT' : 'NO_DEBT_IN_CURRENCY_KEPT_AS_CREDIT'] : [],
       },
     });
   } catch (e) { next(e); }

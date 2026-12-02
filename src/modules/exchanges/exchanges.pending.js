@@ -7,6 +7,7 @@ const { runInTransaction } = require('../../shared/utils/transaction');
 const { mulMoney, toDecimal } = require('../../shared/utils/money');
 const { getNextSequence } = require('../../shared/services/sequence.service');
 const { logAudit } = require('../../shared/services/audit.service');
+const { cleanSettlement, applySettlement } = require('./exchanges.settlement');
 
 const BUCKETS = ['AVAILABLE', 'DAMAGED'];
 
@@ -42,9 +43,10 @@ function side(product, qty, bucket, unitCost) {
  * but does NOT touch stock. Costs shown here are a snapshot and get recalculated on completion.
  */
 async function createPendingExchange({
-  customerId = null, outgoing, incoming, exchangeRate = null,
+  customerId = null, outgoing, incoming, exchangeRate = null, settlement = null,
   reason = '', performedBy = null, date = new Date(),
 }) {
+  const settlementPlan = cleanSettlement(settlement, { customerId });
   if (!outgoing?.productId || !incoming?.productId) throw httpError(400, 'Both outgoing and incoming products are required.');
   if (toDecimal(outgoing.quantity).lte(0) || toDecimal(incoming.quantity).lte(0)) {
     throw httpError(400, 'Outgoing and incoming quantities must be greater than zero.');
@@ -75,6 +77,7 @@ async function createPendingExchange({
       outgoing: side(outP, outgoing.quantity, outBucket, outP.cost || 0),
       incoming: side(inP, incoming.quantity, inBucket, inP.cost || 0),
       exchangeRate: exchangeRate ? toDecimal(exchangeRate).toDecimalPlaces(6).toNumber() : 1,
+      settlement: settlementPlan,
       reason,
       date,
       createdBy: performedBy,
@@ -142,6 +145,7 @@ async function completePendingExchange({ exchangeId, performedBy = null, date = 
     doc.status = 'POSTED';
     doc.completedAt = date;
     await doc.save({ session });
+    await applySettlement(doc, session, { performedBy, date });
 
     await logAudit({
       entityType: 'ProductExchange', entityId: doc._id, entityNumber: doc.number,

@@ -17,6 +17,8 @@ function toDto(s) {
     notes: s.notes || '',
     balanceUsd: s.balances?.usd || 0, // المستحق للمورد
     balanceKz: s.balances?.kz || 0,
+    creditUsd: s.creditBalances?.usd || 0, // دفعة مقدمة للمورد (سلفة)
+    creditKz: s.creditBalances?.kz || 0,
     isActive: s.isActive,
     status: s.isActive ? 'Active' : 'Inactive',
     createdAt: s.createdAt,
@@ -170,7 +172,8 @@ async function statement(req, res, next) {
     // Whole-history check against the stored balance (not limited by from/to)
     const all = { usd: toDecimal(0), kz: toDecimal(0) };
     entries.forEach((e) => { all[key(e.currency)] = all[key(e.currency)].plus(e.effect); });
-    const stored = { usd: sup.balances?.usd || 0, kz: sup.balances?.kz || 0 };
+    // owed minus any advance paid beyond what was owed (same currency)
+    const stored = { usd: toDecimal(sup.balances?.usd || 0).minus(sup.creditBalances?.usd || 0).toDecimalPlaces(2).toNumber(), kz: toDecimal(sup.balances?.kz || 0).minus(sup.creditBalances?.kz || 0).toDecimalPlaces(2).toNumber() };
     res.json({
       success: true,
       supplier: toDto(sup),
@@ -180,6 +183,7 @@ async function statement(req, res, next) {
         paid: { usd: toDecimal(paid.usd).toDecimalPlaces(2).toNumber(), kz: toDecimal(paid.kz).toDecimalPlaces(2).toNumber() },
         closingBalance: closing,
         currentBalance: stored,
+        advance: { usd: sup.creditBalances?.usd || 0, kz: sup.creditBalances?.kz || 0 },
       },
       reconciliation: {
         fromEntries: { usd: all.usd.toDecimalPlaces(2).toNumber(), kz: all.kz.toDecimalPlaces(2).toNumber() },

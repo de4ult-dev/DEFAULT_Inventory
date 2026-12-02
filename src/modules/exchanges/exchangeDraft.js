@@ -1,0 +1,25 @@
+const mongoose = require('mongoose');
+
+// A saved, not yet posted product exchange. No number, no stock, balance or cashbox effect.
+const exchangeDraftSchema = new mongoose.Schema(
+  {
+    customerId: { type: mongoose.Schema.Types.ObjectId, ref: 'Customer', default: null },
+    fromProductId: { type: mongoose.Schema.Types.ObjectId, ref: 'Product', required: true },
+    toProductId: { type: mongoose.Schema.Types.ObjectId, ref: 'Product', required: true },
+    quantity: { type: Number, required: true, min: 0 },
+    fromQuantity: { type: Number, default: null, min: 0 },
+    fromBucket: { type: String, enum: ['AVAILABLE', 'DAMAGED'], default: 'AVAILABLE' },
+    exchangeRate: { type: Number, default: null },
+    settlement: { type: mongoose.Schema.Types.Mixed, default: null },
+    reason: { type: String, trim: true, default: '' },
+    date: { type: Date, default: null },
+    status: { type: String, enum: ['DRAFT', 'POSTING', 'POSTED', 'DISCARDED'], default: 'DRAFT', index: true },
+    documentId: { type: mongoose.Schema.Types.ObjectId, default: null },
+    postedAt: { type: Date, default: null },
+    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  },
+  { timestamps: true }
+);
+
+module.exports = mongoose.model('ExchangeDraft', exchangeDraftSchema);

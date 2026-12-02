@@ -12,6 +12,8 @@ const supplierPaymentSchema = new mongoose.Schema(
     currency: { type: String, enum: ['USD', 'Kz'], required: true },
     amount: { type: Number, required: true, min: 0 },
     date: { type: Date, required: true, default: Date.now },
+    // Part of the payment that was more than owed; it sits as an advance (credit) with the supplier, same currency.
+    creditAmount: { type: Number, default: 0, min: 0 },
     notes: { type: String, trim: true, default: '' },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     cancelledAt: { type: Date, default: null },

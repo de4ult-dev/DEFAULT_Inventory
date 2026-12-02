@@ -58,6 +58,8 @@ const productExchangeSchema = new mongoose.Schema(
             default: 1,
             min: 0,
         },
+        // Price difference agreed with the customer (see exchanges.settlement.js). Takes effect on completion.
+        settlement: { type: mongoose.Schema.Types.Mixed, default: null },
         reason: {
             type: String,
             trim: true,

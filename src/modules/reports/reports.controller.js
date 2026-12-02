@@ -135,6 +135,7 @@ async function partyBalances(req, res, next) {
       return {
         id: String(s._id), name: s.name, type: s.type,
         balance: { usd: s.balances?.usd || 0, kz: s.balances?.kz || 0 },
+        advance: { usd: s.creditBalances?.usd || 0, kz: s.creditBalances?.kz || 0 },
         lastPayment: last ? day(last) : null,
         daysSincePayment: daysSince(last),
       };

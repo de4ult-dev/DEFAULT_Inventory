@@ -7,6 +7,7 @@ const { runInTransaction } = require('../../shared/utils/transaction');
 const { mulMoney, toDecimal } = require('../../shared/utils/money');
 const { getNextSequence } = require('../../shared/services/sequence.service');
 const { logAudit } = require('../../shared/services/audit.service');
+const { cleanSettlement, applySettlement, reverseSettlement } = require('./exchanges.settlement');
 
 const VALID_BUCKETS = ['AVAILABLE', 'DAMAGED'];
 
@@ -30,10 +31,12 @@ async function createProductExchange({
     outgoing,
     incoming,
     exchangeRate = null,
+    settlement = null,
     reason = '',
     performedBy = null,
     date = new Date(),
 }) {
+    const settlementPlan = cleanSettlement(settlement, { customerId });
     if (!outgoing || !outgoing.productId || !incoming || !incoming.productId) {
         const err = new Error('Both outgoing and incoming product details are required.');
         err.statusCode = 400;
@@ -167,6 +170,7 @@ async function createProductExchange({
                         totalValue: inTotalValue,
                     },
                     exchangeRate: rateUsed,
+                    settlement: settlementPlan,
                     reason,
                     date,
                     createdBy: performedBy,
@@ -174,6 +178,8 @@ async function createProductExchange({
             ],
             { session }
         );
+
+        await applySettlement(exchangeDoc, session, { performedBy, date });
 
         await logAudit(
             {
@@ -270,6 +276,7 @@ async function cancelProductExchange({
             session
         );
 
+        await reverseSettlement(exchangeDoc, session, { performedBy, date, reason: cancelReason });
         const beforeSnapshot = { status: exchangeDoc.status };
         exchangeDoc.status = 'CANCELLED';
         await exchangeDoc.save({ session });

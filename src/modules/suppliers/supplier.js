@@ -43,6 +43,11 @@ const supplierSchema = new mongoose.Schema(
             usd: { type: Number, default: 0 },
             kz: { type: Number, default: 0 },
         },
+        // Advance paid to the supplier beyond what was owed (separate per currency, never converted)
+        creditBalances: {
+            usd: { type: Number, default: 0, min: 0 },
+            kz: { type: Number, default: 0, min: 0 },
+        },
         isActive: {
             type: Boolean,
             default: true,

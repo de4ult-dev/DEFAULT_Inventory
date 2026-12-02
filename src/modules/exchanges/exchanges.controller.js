@@ -1,5 +1,10 @@
 const mongoose = require('mongoose');
 const ProductExchange = require('./productExchange');
+const ExchangeDraft = require('./exchangeDraft');
+const Customer = require('../customers/customer');
+const Product = require('../inventory/product');
+const { cleanSettlement } = require('./exchanges.settlement');
+const { makeDraftHandlers, baseDto, httpErr } = require('../../shared/utils/drafts');
 const { createProductExchange, cancelProductExchange } = require('./exchanges.service');
 const { createPendingExchange, completePendingExchange, cancelPendingExchange } = require('./exchanges.pending');
 
@@ -7,6 +12,12 @@ const fail = (res, code, message) => res.status(code).json({ success: false, mes
 const validId = (id) => mongoose.Types.ObjectId.isValid(id);
 const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const day = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '');
+
+const settlementDto = (s) => (s && s.mode ? {
+  mode: s.mode, direction: s.direction, amount: s.amount, currency: s.currency,
+  cashboxId: s.cashboxId ? String(s.cashboxId) : null, cashbox: s.cashboxNameSnapshot || '',
+  applied: !!s.applied, reversed: !!s.reversed,
+} : null);
 
 // Frontend columns: From Product = what the customer hands back (incoming to us),
 // To Product = what we give the customer (outgoing from our stock).
@@ -30,6 +41,7 @@ function toDto(x) {
     reason: x.reason || '',
     status: x.status === 'CANCELLED' ? 'Cancelled' : x.status === 'PENDING' ? 'Pending' : 'Completed',
     rawStatus: x.status,
+    settlement: settlementDto(x.settlement),
   };
 }
 
@@ -84,6 +96,7 @@ async function create(req, res, next) {
       outgoing: { productId: b.toProductId, quantity: qty, stockBucket: 'AVAILABLE' },
       incoming: { productId: b.fromProductId, quantity: fromQty, stockBucket: b.fromBucket || 'AVAILABLE' },
       exchangeRate: b.exchangeRate || null,
+      settlement: b.settlement || null,
       reason: b.reason || '',
       performedBy: req.user?._id || null,
       date: b.date ? new Date(b.date) : new Date(),
@@ -94,6 +107,66 @@ async function create(req, res, next) {
     res.status(201).json({ success: true, data: toDto(exchange.toObject ? exchange.toObject() : exchange) });
   } catch (e) { next(e); }
 }
+
+// ---- Drafts: saved exchanges that are not posted yet ----
+async function cleanDraft(b) {
+  if (!validId(b.fromProductId)) throw httpErr(400, 'Valid fromProductId is required.');
+  if (!validId(b.toProductId)) throw httpErr(400, 'Valid toProductId is required.');
+  if (b.customerId && !validId(b.customerId)) throw httpErr(400, 'Invalid customerId.');
+  const qty = Number(b.quantity);
+  if (!(qty > 0)) throw httpErr(400, 'quantity must be greater than zero.');
+  const fromQty = b.fromQuantity ? Number(b.fromQuantity) : null;
+  if (fromQty !== null && !(fromQty > 0)) throw httpErr(400, 'fromQuantity must be greater than zero.');
+  if (!(await Product.exists({ _id: b.fromProductId })) || !(await Product.exists({ _id: b.toProductId }))) throw httpErr(404, 'Product not found.');
+  if (b.customerId && !(await Customer.exists({ _id: b.customerId }))) throw httpErr(404, 'Customer not found.');
+  const bucket = String(b.fromBucket || 'AVAILABLE').toUpperCase();
+  if (!['AVAILABLE', 'DAMAGED'].includes(bucket)) throw httpErr(400, 'fromBucket must be AVAILABLE or DAMAGED.');
+  const settlement = cleanSettlement(b.settlement, { customerId: b.customerId || null });
+  let date = null;
+  if (b.date !== undefined && b.date !== null && b.date !== '') {
+    if (isNaN(new Date(b.date))) throw httpErr(400, 'Invalid date.');
+    date = new Date(b.date);
+  }
+  return {
+    customerId: b.customerId || null, fromProductId: b.fromProductId, toProductId: b.toProductId, quantity: qty,
+    fromQuantity: fromQty, fromBucket: bucket, exchangeRate: b.exchangeRate ? Number(b.exchangeRate) : null,
+    settlement, reason: String(b.reason || ''), date,
+  };
+}
+
+const draftDto = (d) => ({
+  ...baseDto(d),
+  customerId: d.customerId ? String(d.customerId) : null,
+  fromProductId: String(d.fromProductId), toProductId: String(d.toProductId),
+  quantity: d.quantity, fromQuantity: d.fromQuantity || d.quantity, fromBucket: d.fromBucket,
+  exchangeRate: d.exchangeRate || null,
+  settlement: settlementDto(d.settlement),
+  date: day(d.date) || null,
+  reason: d.reason || '',
+});
+
+const drafts = makeDraftHandlers({
+  Model: ExchangeDraft,
+  label: 'Exchange',
+  clean: cleanDraft,
+  toDto: draftDto,
+  // body: { complete?: true, date? }. Posting makes a real exchange (EX-...): Pending, or Completed at once with complete:true.
+  async post(d, body, user) {
+    const date = body.date && !isNaN(new Date(body.date)) ? new Date(body.date) : (d.date || new Date());
+    const args = {
+      customerId: d.customerId ? String(d.customerId) : null,
+      outgoing: { productId: d.toProductId, quantity: d.quantity, stockBucket: 'AVAILABLE' },
+      incoming: { productId: d.fromProductId, quantity: d.fromQuantity || d.quantity, stockBucket: d.fromBucket },
+      exchangeRate: d.exchangeRate || null,
+      settlement: d.settlement || null,
+      reason: d.reason,
+      performedBy: user._id,
+      date,
+    };
+    const { exchange } = body.complete === true ? await createProductExchange(args) : await createPendingExchange(args);
+    return { documentId: exchange._id, document: toDto(exchange.toObject ? exchange.toObject() : exchange) };
+  },
+});
 
 // POST /api/exchanges/:id/complete  (PENDING -> Completed, stock moves now)
 async function complete(req, res, next) {
@@ -123,4 +196,4 @@ async function cancel(req, res, next) {
   } catch (e) { next(e); }
 }
 
-module.exports = { list, getOne, create, complete, cancel };
+module.exports = { list, getOne, create, complete, cancel, drafts };

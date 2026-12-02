@@ -193,8 +193,10 @@ async function createCollection({
         const currentDebt = toDecimal(customer.balances[debtKey]);
         const settledDec = toDecimal(settledAmount);
 
+        let overpayment = null;
         if (settledDec.gt(currentDebt)) {
             const excess = settledDec.minus(currentDebt).toDecimalPlaces(2).toNumber();
+            overpayment = { amount: excess, currency: debtCurrency, hadDebt: currentDebt.gt(0) };
             customer.balances[debtKey] = 0;
             customer.creditBalances[debtKey] = addMoney(customer.creditBalances[debtKey], excess, 2);
         } else {
@@ -336,6 +338,7 @@ async function createCollection({
         return {
             collection: collectionDoc,
             customer,
+            overpayment,
         };
     });
 }

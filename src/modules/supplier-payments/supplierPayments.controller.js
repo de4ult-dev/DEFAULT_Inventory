@@ -1,6 +1,6 @@
 const mongoose = require('mongoose');
 const SupplierPayment = require('./supplierPayment');
-const { createSupplierPayment, cancelSupplierPayment } = require('./supplierPayments.service');
+const { createSupplierPayment, cancelSupplierPayment, applySupplierCredit } = require('./supplierPayments.service');
 const { toDecimal } = require('../../shared/utils/money');
 
 const fail = (res, code, message) => res.status(code).json({ success: false, message });
@@ -20,6 +20,7 @@ function toDto(p) {
     cashbox: p.cashboxNameSnapshot || '',
     currency: p.currency,
     amount: p.amount,
+    creditAmount: p.creditAmount || 0,
     paid: { usd: p.currency === 'USD' ? p.amount : 0, kz: p.currency === 'Kz' ? p.amount : 0 },
     date: p.date,
     notes: p.notes || '',
@@ -86,11 +87,11 @@ async function create(req, res, next) {
       if (date.getTime() > Date.now() + 24 * 3600 * 1000) return fail(res, 400, 'Date cannot be in the future.');
     }
     const { payment, supplier } = await createSupplierPayment({
-      supplierId: b.supplierId, cashboxId: b.cashboxId, amount: b.amount, notes: b.notes || '', date, performedBy: req.user._id,
+      supplierId: b.supplierId, cashboxId: b.cashboxId, amount: b.amount, notes: b.notes || '', date, performedBy: req.user._id, confirmOverpay: b.confirmOverpay === true,
     });
     res.status(201).json({
       success: true,
-      data: { ...toDto(payment.toObject()), supplierBalances: { usd: supplier.balances.usd, kz: supplier.balances.kz } },
+      data: { ...toDto(payment.toObject()), supplierBalances: { usd: supplier.balances.usd, kz: supplier.balances.kz }, supplierCredit: { usd: supplier.creditBalances?.usd || 0, kz: supplier.creditBalances?.kz || 0 } },
     });
   } catch (e) { next(e); }
 }
@@ -104,4 +105,15 @@ async function cancel(req, res, next) {
   } catch (e) { next(e); }
 }
 
-module.exports = { list, getOne, create, cancel, toDto };
+// POST /api/supplier-payments/apply-credit  { supplierId, currency, amount? }
+// Uses the advance paid earlier against what we owe in the same currency. No cash moves.
+async function applyCredit(req, res, next) {
+  try {
+    const b = req.body || {};
+    if (!validId(b.supplierId)) return fail(res, 400, 'Valid supplierId is required.');
+    const out = await applySupplierCredit({ supplierId: b.supplierId, currency: b.currency, amount: b.amount, performedBy: req.user._id });
+    res.json({ success: true, data: { applied: out.applied, currency: out.currency, supplierBalances: { usd: out.supplier.balances.usd, kz: out.supplier.balances.kz }, supplierCredit: { usd: out.supplier.creditBalances.usd, kz: out.supplier.creditBalances.kz } } });
+  } catch (e) { next(e); }
+}
+
+module.exports = { list, getOne, create, cancel, applyCredit, toDto };
