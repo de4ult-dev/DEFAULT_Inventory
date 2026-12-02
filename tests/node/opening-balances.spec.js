@@ -110,7 +110,7 @@ describe('opening balances: cashboxes', () => {
     const again = await post(acc, { kind: 'CASHBOX', partyId: String(box._id), currency: 'Kz', amount: 100 });
     assert.equal(again.status, 201);
     const other = await Cashbox.create({ name: 'Other', currency: 'USD', balance: 5 });
-    assert.equal((await post(acc, { kind: 'CASHBOX', partyId: String(other._id), currency: 'USD', amount: 5 })).status, 400);
+    assert.equal((await post(acc, { kind: 'CASHBOX', partyId: String(other._id), currency: 'USD', amount: 5 })).status, 409);
     // a spend from the cashbox locks it
     await Cashbox.updateOne({ _id: box._id }, { $set: { balance: 100 } });
     await CashMove.create({ cashboxId: box._id, direction: 'OUT', amount: 10, currency: 'Kz', balanceBefore: 100, balanceAfter: 90, category: 'EXPENSE', referenceType: 'EXPENSE' });

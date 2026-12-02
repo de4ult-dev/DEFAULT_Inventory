@@ -76,7 +76,7 @@ describe('cashboxes: movements', () => {
     assert.equal((await api(sales).get(`/api/cashboxes/${usd.id}/movements`)).status, 403);
     const r = await api(viewer).get(`/api/cashboxes/${usd.id}/movements?direction=in`);
     assert.equal(r.status, 200);
-    assert.deepEqual(r.body.summary, { in: 100, out: 0, currency: 'USD' });
+    assert.deepEqual(r.body.summary, { in: 100, out: 0, openingBalance: 0, closingBalance: 100, currency: 'USD' });
     assert.equal((await api(viewer).get(`/api/cashboxes/${usd.id}/movements?direction=out`)).body.total, 0);
     const d = await api(viewer).get(`/api/cashboxes/movements/${move.id}`);
     assert.equal(d.status, 200, JSON.stringify(d.body));

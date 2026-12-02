@@ -57,7 +57,7 @@ async function createOpeningBalance({ kind, partyId, currency, amount, direction
     const party = await loadParty(kind, partyId, session);
     if (kind === 'CASHBOX') {
       if (party.currency !== cur) throw httpErr(400, `Cashbox "${party.name}" is in ${party.currency}; an opening balance cannot be in ${cur}.`);
-      if (toDecimal(party.balance).gt(0)) throw httpErr(400, `Cashbox "${party.name}" already holds money, so it already has a starting balance.`);
+      if (toDecimal(party.balance).gt(0)) throw httpErr(409, `Cashbox "${party.name}" already holds money, so it already has a starting balance.`);
     }
     if (await hasMovements(kind, party._id, session)) {
       throw httpErr(409, `${party.name} already has movements, so an opening balance can no longer be set.`);
