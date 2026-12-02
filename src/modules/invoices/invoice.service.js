@@ -4,7 +4,7 @@ const Payment = require('./payment');
 const Customer = require('../customers/customer');
 const Product = require('../inventory/product');
 const Cashbox = require('../treasury/cashbox');
-const { deductStock } = require('../inventory/inventory.service');
+const { deductStock, receiveStock } = require('../inventory/inventory.service');
 const { recordCashMovement } = require('../treasury/treasury.service');
 const { runInTransaction } = require('../../shared/utils/transaction');
 const { addMoney, subMoney, mulMoney, toDecimal } = require('../../shared/utils/money');
@@ -486,7 +486,102 @@ async function createInvoice({
     });
 }
 
+function httpErr(statusCode, message) {
+    const err = new Error(message);
+    err.statusCode = statusCode;
+    return err;
+}
+
+/**
+ * Cancels a posted invoice (Figma: "Cancel invoice").
+ * Puts the stock back, takes the invoice off the customer's balance, and pays
+ * back every payment out of the same cashbox it came into. All or nothing.
+ * Refused when part of the paid amount is not explained by the invoice's own
+ * payments (for example a collection allocated to it): cancel those first.
+ */
+async function cancelInvoice({ invoiceId, reason = '', performedBy = null, date = new Date() }) {
+    return runInTransaction(async (session) => {
+        const inv = await Invoice.findById(invoiceId).session(session);
+        if (!inv) throw httpErr(404, 'Invoice not found.');
+        if (inv.status === 'CANCELLED') throw httpErr(400, `Invoice ${inv.number} is already cancelled.`);
+
+        const note = String(reason || '').trim() || `Cancelled invoice ${inv.number}`;
+        const before = { status: inv.status, paidAmount: inv.paidAmount, remainingAmount: inv.remainingAmount };
+
+        const pays = await Payment.find({ invoiceId: inv._id }).session(session);
+        const settled = { usd: toDecimal(0), kz: toDecimal(0) };
+        for (const p of pays) {
+            const k = p.invoiceCurrency === 'USD' ? 'usd' : 'kz';
+            settled[k] = settled[k].plus(p.settledAmount);
+        }
+        if (!settled.usd.eq(toDecimal(inv.paidAmount.usd)) || !settled.kz.eq(toDecimal(inv.paidAmount.kz))) {
+            throw httpErr(400, `Invoice ${inv.number} has paid amounts that are not from its own payments (for example a collection). Cancel those first.`);
+        }
+
+        // 1. Pay each payment back out of the cashbox it went into.
+        for (const p of pays) {
+            await recordCashMovement({
+                cashboxId: p.cashboxId,
+                direction: 'OUT',
+                amount: p.cashboxAmount,
+                currency: p.cashboxCurrency,
+                category: 'REVERSAL',
+                referenceType: 'INVOICE',
+                referenceId: inv._id,
+                referenceNumber: inv.number,
+                description: `${note} (payment ${p.number} paid back)`,
+                reason: note,
+                performedBy,
+                date,
+            }, session);
+        }
+
+        // 2. Put the stock back.
+        const items = await InvoiceItem.find({ invoiceId: inv._id }).session(session);
+        for (const it of items) {
+            await receiveStock({
+                productId: it.productId,
+                quantity: it.quantity,
+                unitCost: it.unitCostSnapshot || 0,
+                currency: it.currency,
+                stockBucket: 'AVAILABLE',
+                referenceType: 'ADJUSTMENT',
+                referenceNumber: inv.number,
+                reason: `${note} (invoice ${inv.number} cancelled)`,
+                performedBy,
+                date,
+            }, session);
+        }
+
+        // 3. Take the unpaid part off the customer's balance (payments already did their part).
+        if (inv.customerId) {
+            const cust = await Customer.findById(inv.customerId).session(session);
+            if (cust) {
+                cust.balances.usd = subMoney(cust.balances.usd, inv.remainingAmount.usd, 2);
+                cust.balances.kz = subMoney(cust.balances.kz, inv.remainingAmount.kz, 2);
+                await cust.save({ session });
+            }
+        }
+
+        inv.status = 'CANCELLED';
+        inv.cancelReason = note;
+        inv.cancelledAt = date;
+        inv.remainingAmount = { usd: 0, kz: 0 };
+        await inv.save({ session });
+
+        await logAudit({
+            entityType: 'Invoice', entityId: inv._id, entityNumber: inv.number,
+            action: 'CANCEL', reason: note,
+            before, after: { status: 'CANCELLED', refundedPayments: pays.length },
+            performedBy, timestamp: date,
+        }, session);
+
+        return { invoice: inv };
+    });
+}
+
 module.exports = {
+    cancelInvoice,
     createInvoice,
     applyPaymentToInvoice,
     convertWithManualRate,
