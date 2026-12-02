@@ -22,6 +22,7 @@ const collectionsRoutes = require('./modules/collections/collections.routes');
 const expensesRoutes = require('./modules/expenses/expenses.routes');
 const reportsRoutes = require('./modules/reports/reports.routes');
 const usersRoutes = require('./modules/users/users.routes');
+const purchasesRoutes = require('./modules/purchasing/purchases.routes');
 const auditRoutes = require('./modules/audit/audit.routes');
 const whatsappRoutes = require('./modules/whatsapp/whatsapp.routes');
 
@@ -59,6 +60,7 @@ app.use('/api/collections', collectionsRoutes);
 app.use('/api/expenses', expensesRoutes);
 app.use('/api/reports', reportsRoutes);
 app.use('/api/users', usersRoutes);
+app.use('/api/purchases', purchasesRoutes);
 app.use('/api/audit-logs', auditRoutes);
 app.use('/api/whatsapp', whatsappRoutes);
 

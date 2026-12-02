@@ -817,9 +817,114 @@ async function replaceDamagedGoodsFromSupplier({
     });
 }
 
+/**
+ * Receives a DRAFT local purchase: puts the goods into stock and adds the amount to what we owe
+ * the supplier (Kz). Same effects as creating the purchase directly as RECEIVED.
+ */
+async function receiveLocalPurchaseDraft({ purchaseId, performedBy = null, date = new Date() }) {
+    return runInTransaction(async (session) => {
+        const lp = await PurchaseOrder.findById(purchaseId).session(session);
+        if (!lp || lp.type !== 'LOCAL_PURCHASE') {
+            const err = new Error('Local purchase not found.');
+            err.statusCode = 404;
+            throw err;
+        }
+        if (lp.status !== 'DRAFT') {
+            const err = new Error(`Only a draft local purchase can be received (current: ${lp.status}).`);
+            err.statusCode = 400;
+            throw err;
+        }
+        const supplier = await Supplier.findById(lp.supplierId).session(session);
+        if (!supplier) {
+            const err = new Error('Supplier not found.');
+            err.statusCode = 404;
+            throw err;
+        }
+        if (!supplier.isActive) {
+            const err = new Error(`Supplier "${supplier.name}" is inactive.`);
+            err.statusCode = 400;
+            throw err;
+        }
+        for (const item of lp.items) {
+            await receiveStock(
+                {
+                    productId: item.productId,
+                    quantity: item.quantity,
+                    unitCost: item.unitCost,
+                    currency: 'Kz',
+                    stockBucket: 'AVAILABLE',
+                    referenceType: 'PURCHASE',
+                    referenceNumber: lp.number,
+                    reason: `Local purchase ${lp.number}`,
+                    performedBy,
+                    date,
+                },
+                session
+            );
+            item.receivedQuantity = item.quantity;
+        }
+        supplier.balances.kz = addMoney(supplier.balances.kz, lp.goodsAmount, 2);
+        await supplier.save({ session });
+        lp.status = 'RECEIVED';
+        await lp.save({ session });
+        await logAudit(
+            {
+                entityType: 'PurchaseOrder',
+                entityId: lp._id,
+                entityNumber: lp.number,
+                action: 'RECEIVE',
+                reason: `Received draft local purchase ${lp.number}`,
+                before: { status: 'DRAFT' },
+                after: { status: 'RECEIVED', totalAmount: lp.totalAmount, currency: 'Kz' },
+                performedBy,
+                timestamp: date,
+            },
+            session
+        );
+        return { purchase: lp, supplier };
+    });
+}
+
+/** Cancels a DRAFT local purchase. Nothing moved yet, so there is nothing to undo. */
+async function cancelLocalPurchaseDraft({ purchaseId, reason = '', performedBy = null }) {
+    return runInTransaction(async (session) => {
+        const lp = await PurchaseOrder.findById(purchaseId).session(session);
+        if (!lp || lp.type !== 'LOCAL_PURCHASE') {
+            const err = new Error('Local purchase not found.');
+            err.statusCode = 404;
+            throw err;
+        }
+        if (lp.status !== 'DRAFT') {
+            const err = new Error(`Only a draft local purchase can be cancelled (current: ${lp.status}).`);
+            err.statusCode = 400;
+            throw err;
+        }
+        lp.status = 'CANCELLED';
+        if (reason) lp.notes = `${lp.notes ? lp.notes + ' | ' : ''}Cancelled: ${reason}`;
+        await lp.save({ session });
+        await logAudit(
+            {
+                entityType: 'PurchaseOrder',
+                entityId: lp._id,
+                entityNumber: lp.number,
+                action: 'CANCEL',
+                reason: reason || `Cancelled draft local purchase ${lp.number}`,
+                before: { status: 'DRAFT' },
+                after: { status: 'CANCELLED' },
+                performedBy,
+                timestamp: new Date(),
+            },
+            session
+        );
+        return { purchase: lp };
+    });
+}
+
 module.exports = {
     createContainerOrder,
     receiveContainer,
     createLocalPurchase,
+    receiveLocalPurchaseDraft,
+    cancelLocalPurchaseDraft,
     replaceDamagedGoodsFromSupplier,
 };

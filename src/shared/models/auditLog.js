@@ -31,6 +31,7 @@ const auditLogSchema = new mongoose.Schema(
         'APPLY_CREDIT',
         'CREDIT_ADD',
         'CREDIT_DEDUCT',
+        'REPLACE_DAMAGED',
       ],
       required: true,
     },
