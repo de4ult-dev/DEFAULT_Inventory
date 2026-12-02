@@ -3,16 +3,38 @@ const Invoice = require('./invoice');
 const InvoiceItem = require('./invoiceItems');
 const Payment = require('./payment');
 const { createInvoice, cancelInvoice } = require('./invoice.service');
+const ReturnInvoice = require('../returns/returnInvoice');
 const { getReturnedQtyByProduct } = require('../returns/returns.service');
 
 const fail = (res, code, message) => res.status(code).json({ success: false, message });
 const validId = (id) => mongoose.Types.ObjectId.isValid(id);
 const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const day = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '');
-const STATUS = { PAID: 'Paid', UNPAID: 'Unpaid', PARTIAL: 'Partial', CANCELLED: 'Cancelled' };
+const STATUS = { PAID: 'Paid', UNPAID: 'Unpaid', PARTIAL: 'Partial', CANCELLED: 'Cancelled', RETURNED: 'Returned' };
+
+const r2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 
 // Two currencies, never added together: every money field is { usd, kz }.
-function toDto(inv) {
+// total / collected / open are NET of returns. Returned goods first cancel what the customer
+// still owes; anything beyond that is money that went back (refund or customer credit).
+// The stored invoice is never changed by a return; this is only how it is shown.
+function toDto(inv, returned = { usd: 0, kz: 0 }) {
+  const net = {};
+  const open = {};
+  const collected = {};
+  for (const k of ['usd', 'kz']) {
+    const ret = Math.min(returned[k] || 0, inv.totals[k]);
+    net[k] = r2(inv.totals[k] - ret);
+    open[k] = r2(Math.max(0, inv.remainingAmount[k] - ret));
+    collected[k] = r2(net[k] - open[k]);
+  }
+  const hasReturn = (returned.usd || 0) > 0 || (returned.kz || 0) > 0;
+  let status;
+  if (inv.status === 'CANCELLED') status = 'CANCELLED';
+  else if (hasReturn && net.usd === 0 && net.kz === 0) status = 'RETURNED';
+  else if (open.usd === 0 && open.kz === 0) status = 'PAID';
+  else if (collected.usd > 0 || collected.kz > 0) status = 'PARTIAL';
+  else status = 'UNPAID';
   return {
     id: String(inv._id),
     number: inv.number,
@@ -21,15 +43,29 @@ function toDto(inv) {
     walkIn: !inv.customerId,
     type: inv.type,
     date: day(inv.date),
-    total: { usd: inv.totals.usd, kz: inv.totals.kz },
-    collected: { usd: inv.paidAmount.usd, kz: inv.paidAmount.kz },
-    open: { usd: inv.remainingAmount.usd, kz: inv.remainingAmount.kz },
-    status: STATUS[inv.status] || inv.status,
+    total: net,
+    collected,
+    open,
+    grossTotal: { usd: inv.totals.usd, kz: inv.totals.kz },
+    returned: { usd: r2(returned.usd || 0), kz: r2(returned.kz || 0) },
+    status: STATUS[status],
     rawStatus: inv.status,
     cancelReason: inv.cancelReason || '',
     cancelledAt: inv.cancelledAt || null,
     notes: inv.notes || '',
   };
+}
+
+// { invoiceId: { usd, kz } } of returned value for the given invoices
+async function returnedMap(ids) {
+  const out = {};
+  if (!ids.length) return out;
+  const rows = await ReturnInvoice.aggregate([
+    { $match: { invoiceId: { $in: ids } } },
+    { $group: { _id: '$invoiceId', usd: { $sum: '$totals.usd' }, kz: { $sum: '$totals.kz' } } },
+  ]);
+  for (const r of rows) out[String(r._id)] = { usd: r.usd, kz: r.kz };
+  return out;
 }
 
 const itemDto = (i) => ({
@@ -48,7 +84,7 @@ async function list(req, res, next) {
     const { search, status, type, customerId, from, to } = req.query;
     const q = {};
     const s = String(status || '').toUpperCase();
-    if (['PAID', 'UNPAID', 'PARTIAL', 'CANCELLED'].includes(s)) q.status = s;
+    const wantStatus = ['PAID', 'UNPAID', 'PARTIAL', 'CANCELLED', 'RETURNED'].includes(s) ? STATUS[s] : null;
     const t = String(type || '').toUpperCase();
     if (['CASH', 'CREDIT', 'WHOLESALE', 'MIXED'].includes(t)) q.type = t;
     if (customerId && validId(customerId)) q.customerId = customerId;
@@ -62,7 +98,10 @@ async function list(req, res, next) {
       q.$or = [{ number: rx }, { customerNameSnapshot: rx }];
     }
     const rows = await Invoice.find(q).sort({ date: -1, createdAt: -1 }).lean();
-    res.json({ success: true, total: rows.length, data: rows.map(toDto) });
+    const ret = await returnedMap(rows.map((r) => r._id));
+    let data = rows.map((r) => toDto(r, ret[String(r._id)]));
+    if (wantStatus) data = data.filter((d) => d.status === wantStatus);
+    res.json({ success: true, total: data.length, data });
   } catch (e) { next(e); }
 }
 
@@ -87,7 +126,8 @@ async function getOne(req, res, next) {
     for (const o of itemsOut) {
       o.returnableQty = Math.max(0, +(soldByProduct[o.productId] - o.returnedQty).toFixed(6));
     }
-    res.json({ success: true, data: { ...toDto(inv), items: itemsOut, payments: pays.map(paymentDto) } });
+    const ret = await returnedMap([inv._id]);
+    res.json({ success: true, data: { ...toDto(inv, ret[String(inv._id)]), items: itemsOut, payments: pays.map(paymentDto) } });
   } catch (e) { next(e); }
 }
 

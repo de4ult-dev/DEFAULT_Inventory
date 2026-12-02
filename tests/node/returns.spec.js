@@ -58,6 +58,13 @@ describe('returns: from an invoice', () => {
     const d = (await api(admin).get(`/api/invoices/${credInv.id}`)).body.data;
     assert.equal(d.items[0].returnedQty, 2);
     assert.equal(d.items[0].returnableQty, 3);
+    // net of returns: 30 sold, 12 came back, nothing was paid, so 18 is still open
+    assert.deepEqual(d.total, { usd: 18, kz: 0 });
+    assert.deepEqual(d.open, { usd: 18, kz: 0 });
+    assert.deepEqual(d.collected, { usd: 0, kz: 0 });
+    assert.deepEqual(d.grossTotal, { usd: 30, kz: 0 });
+    assert.deepEqual(d.returned, { usd: 12, kz: 0 });
+    assert.equal(d.status, 'Unpaid');
   });
 
   it('cannot return more than is left, cannot set a price, product must be on the invoice', async () => {
@@ -78,6 +85,12 @@ describe('returns: from an invoice', () => {
     assert.equal(await bal(), 0);
     assert.equal(await stock(), 50);
     assert.equal((await ret(sales, { invoiceId: credInv.id, items: [{ productId: prod.id, quantity: 1 }] })).status, 400);
+    const d = (await api(admin).get(`/api/invoices/${credInv.id}`)).body.data;
+    assert.deepEqual(d.total, { usd: 0, kz: 0 });
+    assert.deepEqual(d.open, { usd: 0, kz: 0 });
+    assert.equal(d.status, 'Returned');
+    assert.equal((await api(admin).get('/api/invoices?status=returned')).body.total, 1);
+    assert.equal((await api(admin).get(`/api/invoices?customerId=${cust.id}&status=unpaid`)).body.total, 0);
   });
 
   it('list, filters, detail, bad ids', async () => {
@@ -108,6 +121,12 @@ describe('returns: walk-in invoice and refunds', () => {
     assert.deepEqual(r.body.data.refunded, { usd: 5, kz: 0 });
     assert.equal(await usdBox(), 105);
     assert.equal(await stock(), 49);
+    // net of returns: 10 sold, 5 refunded, so 5 collected and nothing open
+    const d = (await api(admin).get(`/api/invoices/${walk.id}`)).body.data;
+    assert.deepEqual(d.total, { usd: 5, kz: 0 });
+    assert.deepEqual(d.collected, { usd: 5, kz: 0 });
+    assert.deepEqual(d.open, { usd: 0, kz: 0 });
+    assert.equal(d.status, 'Paid');
   });
 
   it('no currency conversion on refunds', async () => {
