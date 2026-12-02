@@ -409,11 +409,13 @@ async function getCustomerStatement(customerId, { from = null, to = null } = {})
     const baseQuery = { customerId: new mongoose.Types.ObjectId(customerId) };
     if (hasDateFilter) baseQuery.date = dateFilter;
 
-    const [invoices, collections, returns, payments] = await Promise.all([
+    const OpeningBalance = require('../opening-balances/openingBalance');
+    const [invoices, collections, returns, payments, openings] = await Promise.all([
         Invoice.find(baseQuery).sort({ date: 1, createdAt: 1 }).lean(),
         Collection.find(baseQuery).sort({ date: 1, createdAt: 1 }).lean(),
         ReturnInvoice.find(baseQuery).sort({ date: 1, createdAt: 1 }).lean(),
         Payment.find(baseQuery).sort({ date: 1, createdAt: 1 }).lean(),
+        OpeningBalance.find({ kind: 'CUSTOMER', partyId: baseQuery.customerId, status: 'POSTED', ...(hasDateFilter ? { date: dateFilter } : {}) }).sort({ date: 1 }).lean(),
     ]);
 
     const entries = [
@@ -445,6 +447,14 @@ async function getCustomerStatement(customerId, { from = null, to = null } = {})
             credited: ret.creditedAmount,
             status: ret.status || 'POSTED',
             notes: ret.reason || '',
+        })),
+        ...openings.map((o) => ({
+            entryType: 'OPENING_BALANCE',
+            referenceNumber: o.number,
+            date: o.date,
+            direction: o.direction,
+            amounts: { usd: o.currency === 'USD' ? o.amount : 0, kz: o.currency === 'Kz' ? o.amount : 0 },
+            notes: o.notes || '',
         })),
         ...payments.map((pmt) => ({
             entryType: 'PAYMENT',

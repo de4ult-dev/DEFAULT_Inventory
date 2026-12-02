@@ -38,6 +38,7 @@ const PATH_MODULE = {
   chat: 'ai',
   whatsapp: 'whatsapp',
   users: 'users',
+  'opening-balances': 'cashboxes',
   'audit-logs': 'audit_log',
 };
 
