@@ -6,7 +6,7 @@ const {
   getInventoryValuation,
 } = require('../inventory/inventory.service');
 
-const LOW_STOCK = 5; // نفس حد الفرونت (stock <= 5)
+const { loadLowStock, lowStockThreshold } = require('../settings/settings.service');
 
 function toDto(p) {
   const stock = p.stock?.available || 0;
@@ -27,7 +27,7 @@ function toDto(p) {
     },
     isActive: p.isActive,
     status: p.isActive ? 'Active' : 'Inactive',
-    lowStock: stock <= LOW_STOCK,
+    lowStock: stock <= lowStockThreshold(),
     createdAt: p.createdAt,
   };
 }
@@ -46,11 +46,12 @@ function num(v, def = 0) {
 async function list(req, res, next) {
   try {
     const { category, search, status = 'all', lowStock } = req.query;
+    await loadLowStock();
     const q = {};
     if (category && category !== 'All') q.category = category;
     if (status === 'active') q.isActive = true;
     if (status === 'inactive') q.isActive = false;
-    if (lowStock === 'true') q['stock.available'] = { $lte: LOW_STOCK };
+    if (lowStock === 'true') q['stock.available'] = { $lte: lowStockThreshold() };
     if (search) {
       const rx = new RegExp(esc(search), 'i');
       q.$or = [{ name: rx }, { sku: rx }, { category: rx }];
@@ -64,12 +65,13 @@ async function list(req, res, next) {
 async function stats(req, res, next) {
   try {
     const rows = await Product.find({}).select('stock isActive').lean();
+    await loadLowStock();
     const val = await getInventoryValuation();
     res.json({
       success: true,
       data: {
         totalProducts: rows.length,
-        lowStock: rows.filter((p) => (p.stock?.available || 0) <= LOW_STOCK).length,
+        lowStock: rows.filter((p) => (p.stock?.available || 0) <= lowStockThreshold()).length,
         outOfStock: rows.filter((p) => (p.stock?.available || 0) === 0).length,
         stockValueUsd: val.available.usd,
         stockValueKz: val.available.kz,
@@ -114,6 +116,7 @@ async function stockSummary(req, res, next) {
 async function getOne(req, res, next) {
   try {
     if (!validId(req.params.id)) return fail(res, 400, 'Invalid product id.');
+    await loadLowStock();
     const p = await Product.findById(req.params.id).lean();
     if (!p) return fail(res, 404, 'Product not found.');
     res.json({ success: true, data: toDto(p) });

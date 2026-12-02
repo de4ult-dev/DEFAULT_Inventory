@@ -4,7 +4,7 @@ const Invoice = require('../invoices/invoice');
 const InvoiceItem = require('../invoices/invoiceItems');
 const { getDashboardSummary } = require('./dashboard.service');
 
-const LOW_STOCK = 5; // same threshold as the Products page
+const { loadLowStock } = require('../settings/settings.service');
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const r2 = (n) => Math.round((n || 0) * 100) / 100;
 const pad = (n) => String(n).padStart(2, '0');
@@ -73,6 +73,7 @@ async function overview(req, res, next) {
     const prevRev = sumInvoices(prevInv);
     const startOfMonth = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1));
     const units = products.reduce((s, p) => s + (p.stock?.available || 0), 0);
+    const LOW_STOCK = await loadLowStock();
     const lowStock = products.filter((p) => (p.stock?.available || 0) <= LOW_STOCK).length;
     const pend = pendingInv.reduce(
       (a, i) => ({ usd: a.usd + (i.remainingAmount?.usd || 0), kz: a.kz + (i.remainingAmount?.kz || 0) }),
