@@ -1,14 +1,11 @@
 const crypto = require('crypto');
 const bcrypt = require('bcrypt');
-const jwt = require('jsonwebtoken');
 const User = require('../users/user');
 const RefreshToken = require('./refreshToken');
+const jwtConfig = require('../../shared/config/jwt');
 const { logAudit } = require('../../shared/services/audit.service');
 
 const SALT_ROUNDS = Number(process.env.BCRYPT_SALT_ROUNDS || 10);
-const ACCESS_SECRET = process.env.JWT_ACCESS_SECRET || 'change_me_access_secret';
-const REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || 'change_me_refresh_secret';
-const ACCESS_TTL = process.env.JWT_ACCESS_TTL || '15m';
 const REFRESH_DAYS = Number(process.env.JWT_REFRESH_DAYS || 7);
 
 async function hashPassword(plainPassword) {
@@ -32,27 +29,13 @@ function hashToken(token) {
 }
 
 function signAccessToken(user) {
-    return jwt.sign(
-        {
-            sub: String(user._id),
-            username: user.username,
-            role: user.role,
-            permissions: user.permissions || [],
-        },
-        ACCESS_SECRET,
-        { expiresIn: ACCESS_TTL }
-    );
+    return jwtConfig.signAccessToken(user, {
+        extraClaims: { permissions: user.permissions || [] },
+    });
 }
 
 function signRefreshToken(user) {
-    return jwt.sign(
-        {
-            sub: String(user._id),
-            jti: crypto.randomUUID(),
-        },
-        REFRESH_SECRET,
-        { expiresIn: `${REFRESH_DAYS}d` }
-    );
+    return jwtConfig.signRefreshToken(user);
 }
 
 async function registerUser({
@@ -190,7 +173,7 @@ async function refreshSession(refreshToken) {
         throw err;
     }
 
-    jwt.verify(refreshToken, REFRESH_SECRET);
+    jwtConfig.verifyRefreshToken(refreshToken);
     const tokenDoc = await RefreshToken.findOne({
         tokenHash: hashToken(refreshToken),
         revokedAt: null,

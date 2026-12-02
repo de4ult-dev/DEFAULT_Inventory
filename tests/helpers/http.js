@@ -21,7 +21,7 @@ require.cache[embedPath] = {
 };
 
 const mongoose = require('mongoose');
-const jwt = require('jsonwebtoken');
+const { signAccessToken } = require('../../src/shared/config/jwt');
 const request = require('supertest');
 const app = require('../../src/app');
 const User = require('../../src/modules/users/user');
@@ -47,7 +47,7 @@ async function makeUser(role = 'SUPER_ADMIN') {
     fullName: `Test ${role}`, email: `${username}@test.local`, companyName: 'Test Company',
     username, passwordHash: 'not-used', role, isActive: true,
   });
-  const token = jwt.sign({ id: user._id, username, role }, process.env.JWT_SECRET, { expiresIn: '1h' });
+  const token = signAccessToken(user, { expiresIn: '1h' });
   return { user, token };
 }
 

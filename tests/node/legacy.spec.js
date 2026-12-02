@@ -12,10 +12,7 @@ const files = fs.readdirSync(path.join(root, 'tests')).filter((f) => f.endsWith(
 
 // Known real problems found by these scripts (not test mistakes). They are
 // expected to fail. If one starts passing, this suite fails so the entry gets removed.
-const KNOWN_FAILING = {
-  'smoke-erp.test.js':
-    'authService.login() signs tokens with the claim "sub", but authMiddleware reads "id", so the middleware rejects them.',
-};
+const KNOWN_FAILING = {};
 
 function runScript(file) {
   return new Promise((resolve) => {

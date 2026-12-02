@@ -1,7 +1,5 @@
-const jwt = require('jsonwebtoken');
+const { verifyAccessToken, userIdFromClaims } = require('../config/jwt');
 const User = require('../../modules/users/user');
-
-const JWT_SECRET = process.env.JWT_SECRET || 'change_this_secret_in_env';
 
 async function authMiddleware(req, res, next) {
     try {
@@ -14,9 +12,9 @@ async function authMiddleware(req, res, next) {
         }
 
         const token = authHeader.slice(7).trim();
-        const decoded = jwt.verify(token, JWT_SECRET);
+        const decoded = verifyAccessToken(token);
 
-        const user = await User.findById(decoded.id).lean();
+        const user = await User.findById(userIdFromClaims(decoded)).lean();
         if (!user || !user.isActive) {
             return res.status(401).json({
                 success: false,

@@ -1,19 +1,16 @@
 const bcrypt = require('bcryptjs');
-const jwt = require('jsonwebtoken');
 const User = require('../users/user');
 const crypto = require('crypto');
 const { sendResetEmail } = require('./mailer');
+const { signAccessToken } = require('../../shared/config/jwt');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'change_this_secret_in_env';
 const DEFAULT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '7d';
 const REMEMBER_EXPIRES_IN = process.env.JWT_REMEMBER_EXPIRES_IN || '30d';
 
 function signToken(user, rememberMe = false) {
-    return jwt.sign(
-        { id: user._id, username: user.username, role: user.role },
-        JWT_SECRET,
-        { expiresIn: rememberMe ? REMEMBER_EXPIRES_IN : DEFAULT_EXPIRES_IN }
-    );
+    return signAccessToken(user, {
+        expiresIn: rememberMe ? REMEMBER_EXPIRES_IN : DEFAULT_EXPIRES_IN,
+    });
 }
 
 // POST /api/auth/signup
