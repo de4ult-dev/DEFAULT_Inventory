@@ -58,7 +58,7 @@ describe('users: create, list, update', () => {
     assert.equal((await api(admin).get('/api/users/zzz')).status, 400);
     assert.equal((await api(admin).get('/api/users/507f1f77bcf86cd799439011')).status, 404);
     const roles = await api(admin).get('/api/users/roles');
-    assert.equal(roles.body.data.length, 6);
+    assert.equal(roles.body.data.length, 7);
   });
   it('edits role and permissions, audited with before and after', async () => {
     const r = await api(admin).patch(`/api/users/${id}`).send({ role: 'manager', permissions: ['x.read', ' x.read ', 'y'] });
