@@ -7,6 +7,7 @@ const { toDecimal } = require('../../shared/utils/money');
 const { assertValidCurrency } = require('../../shared/utils/guards');
 const { getNextSequence } = require('../../shared/services/sequence.service');
 const { logAudit } = require('../../shared/services/audit.service');
+const { assertActiveCategory } = require('./expenseCategories.service');
 
 const ALLOWED_CATEGORIES = [
     'RENT',
@@ -67,15 +68,12 @@ async function createExpense({
     permissions = [],
     userRole = null,
     description = '',
+    periodFrom = null,
+    periodTo = null,
     performedBy = null,
     date = new Date(),
 }) {
-    const normalizedCategory = String(category || 'OTHER').trim().toUpperCase();
-    if (!ALLOWED_CATEGORIES.includes(normalizedCategory)) {
-        const err = new Error(`Invalid expense category: ${category}`);
-        err.statusCode = 400;
-        throw err;
-    }
+    const normalizedCategory = (await assertActiveCategory(category)).code;
 
     const amountDec = toDecimal(amount);
     if (amountDec.lte(0)) {
@@ -158,6 +156,8 @@ async function createExpense({
                     paidCurrency: cashbox.currency,
                     exchangeRate: conv.rateUsed,
                     isLumpSum: Boolean(isLumpSum),
+                    periodFrom: periodFrom || null,
+                    periodTo: periodTo || null,
                     approvedBy: hasManagerApproval({ userRole }) ? performedBy : null,
                     description,
                     date,
@@ -313,8 +313,135 @@ async function cancelExpense({
     });
 }
 
+/**
+ * Edits a posted expense.
+ * - category, description, date and period can be changed by anyone who may write expenses.
+ * - amount, currency, cashbox or exchange rate change the money: the old payout goes back to its
+ *   cashbox (EXPENSE_REVERSAL) and the new one is paid out, under the same EXP number. That needs
+ *   a SUPER_ADMIN or MANAGER (decided by role only), like cancelling, and the same balance checks as creating.
+ */
+async function editExpense({ expenseId, changes = {}, userRole = null, performedBy = null, date = new Date() }) {
+    const c = changes;
+    const moneyKeys = ['amount', 'currency', 'cashboxId', 'exchangeRate'];
+    const touchesMoney = moneyKeys.some((k) => c[k] !== undefined);
+    if (touchesMoney && !hasManagerApproval({ userRole })) {
+        const err = new Error('Manager approval is required to change the amount, currency or cashbox of an expense.');
+        err.statusCode = 403;
+        throw err;
+    }
+    const newCategory = c.category !== undefined ? (await assertActiveCategory(c.category)).code : null;
+
+    return runInTransaction(async (session) => {
+        const expense = await Expense.findById(expenseId).session(session);
+        if (!expense) {
+            const err = new Error('Expense not found.');
+            err.statusCode = 404;
+            throw err;
+        }
+        if (expense.status === 'CANCELLED') {
+            const err = new Error(`Expense ${expense.number} is cancelled and cannot be edited.`);
+            err.statusCode = 400;
+            throw err;
+        }
+        const before = {
+            category: expense.category, amount: expense.amount, currency: expense.currency, cashboxId: String(expense.cashboxId),
+            paidAmount: expense.paidAmount, paidCurrency: expense.paidCurrency, exchangeRate: expense.exchangeRate,
+            description: expense.description, date: expense.date, periodFrom: expense.periodFrom, periodTo: expense.periodTo,
+        };
+
+        let cashbox = null;
+        if (touchesMoney) {
+            const newAmount = c.amount !== undefined ? toDecimal(c.amount) : toDecimal(expense.amount);
+            if (newAmount.lte(0)) {
+                const err = new Error('Expense amount must be greater than zero.');
+                err.statusCode = 400;
+                throw err;
+            }
+            const newCurrency = c.currency !== undefined ? normalizeCurrency(c.currency) : expense.currency;
+            assertValidCurrency(newCurrency, 'expense currency');
+            const newBoxId = c.cashboxId !== undefined ? c.cashboxId : expense.cashboxId;
+            const target = await Cashbox.findById(newBoxId).session(session);
+            if (!target) {
+                const err = new Error('Cashbox not found.');
+                err.statusCode = 404;
+                throw err;
+            }
+            if (target.isActive === false) {
+                const err = new Error(`Cashbox "${target.name}" is inactive.`);
+                err.statusCode = 400;
+                throw err;
+            }
+            const cleanAmount = newAmount.toDecimalPlaces(2).toNumber();
+            const conv = convertWithManualRate(cleanAmount, newCurrency, target.currency, c.exchangeRate === undefined ? null : c.exchangeRate, 2);
+
+            // Old payout goes back first, so the balance check sees the money again.
+            const oldBox = await Cashbox.findById(expense.cashboxId).session(session);
+            if (!oldBox || oldBox.isActive === false) {
+                const err = new Error('The original cashbox is missing or inactive.');
+                err.statusCode = 400;
+                throw err;
+            }
+            const note = `Edited expense ${expense.number}`;
+            await recordCashMovement({
+                cashboxId: oldBox._id, direction: 'IN', amount: expense.paidAmount, currency: expense.paidCurrency,
+                category: 'EXPENSE_REVERSAL', referenceType: 'EXPENSE', referenceNumber: expense.number,
+                description: note, reason: note, performedBy, date,
+            }, session);
+            const fresh = await Cashbox.findById(target._id).session(session);
+            const have = getCashboxBalanceByCurrency(fresh, fresh.currency);
+            if (have.lt(conv.convertedAmount)) {
+                const err = new Error(`Insufficient balance in cashbox "${fresh.name}" (${fresh.currency}). Available: ${have.toNumber()}, required: ${conv.convertedAmount}.`);
+                err.statusCode = 400;
+                throw err;
+            }
+            const out = await recordCashMovement({
+                cashboxId: fresh._id, direction: 'OUT', amount: conv.convertedAmount, currency: fresh.currency,
+                category: 'EXPENSE', referenceType: 'EXPENSE', referenceNumber: expense.number,
+                description: c.description !== undefined ? String(c.description) : (expense.description || note), reason: note,
+                performedBy, date,
+            }, session);
+            cashbox = out.cashbox;
+            expense.amount = cleanAmount;
+            expense.currency = newCurrency;
+            expense.cashboxId = fresh._id;
+            expense.cashboxNameSnapshot = fresh.name;
+            expense.paidAmount = conv.convertedAmount;
+            expense.paidCurrency = fresh.currency;
+            expense.exchangeRate = conv.rateUsed;
+            expense.approvedBy = performedBy;
+        }
+        if (newCategory) expense.category = newCategory;
+        if (c.description !== undefined) expense.description = String(c.description).trim();
+        if (c.date !== undefined) expense.date = c.date;
+        if (c.isLumpSum !== undefined) expense.isLumpSum = Boolean(c.isLumpSum);
+        if (c.periodFrom !== undefined) expense.periodFrom = c.periodFrom;
+        if (c.periodTo !== undefined) expense.periodTo = c.periodTo;
+        if (expense.periodFrom && expense.periodTo && expense.periodFrom > expense.periodTo) {
+            const err = new Error('periodFrom must be before periodTo.');
+            err.statusCode = 400;
+            throw err;
+        }
+        expense.updatedBy = performedBy;
+        await expense.save({ session });
+
+        await logAudit({
+            entityType: 'Expense', entityId: expense._id, entityNumber: expense.number, action: 'UPDATE',
+            reason: touchesMoney ? 'Edited expense (money changed)' : 'Edited expense',
+            before,
+            after: {
+                category: expense.category, amount: expense.amount, currency: expense.currency, cashboxId: String(expense.cashboxId),
+                paidAmount: expense.paidAmount, paidCurrency: expense.paidCurrency, exchangeRate: expense.exchangeRate,
+                description: expense.description, date: expense.date, periodFrom: expense.periodFrom, periodTo: expense.periodTo,
+            },
+            performedBy, timestamp: date,
+        }, session);
+        return { expense, cashbox };
+    });
+}
+
 module.exports = {
     ALLOWED_CATEGORIES,
     createExpense,
+    editExpense,
     cancelExpense,
 };

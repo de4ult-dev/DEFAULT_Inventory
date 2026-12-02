@@ -10,15 +10,9 @@ const expenseSchema = new mongoose.Schema(
     },
     category: {
       type: String,
-      enum: [
-        'RENT',
-        'SALARIES',
-        'UTILITIES',
-        'TRANSPORT',
-        'OFFICE',
-        'MAINTENANCE',
-        'OTHER',
-      ],
+      // validated against ExpenseCategory (manageable list)
+      trim: true,
+      uppercase: true,
       required: [true, 'Expense category is required'],
       default: 'OTHER',
     },
@@ -67,6 +61,21 @@ const expenseSchema = new mongoose.Schema(
       type: Boolean,
       default: true,
     },
+    // Lump sum: one total for a period (e.g. "December rent"), no line items
+    periodFrom: { type: Date, default: null },
+    periodTo: { type: Date, default: null },
+    receipt: {
+      type: {
+        filename: String,
+        storedName: String,
+        mimeType: String,
+        size: Number,
+        uploadedAt: Date,
+        uploadedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+      },
+      default: null,
+    },
+    updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     approvedBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',

@@ -37,3 +37,4 @@ node_modules/
 embed-test*.js
 seed-demo.js
 scripts/seed-invoice-items.js
+uploads/
