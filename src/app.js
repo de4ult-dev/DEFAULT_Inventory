@@ -19,6 +19,7 @@ const returnsRoutes = require('./modules/returns/returns.routes');
 const proformasRoutes = require('./modules/proformas/proformas.routes');
 const cashboxesRoutes = require('./modules/treasury/cashboxes.routes');
 const collectionsRoutes = require('./modules/collections/collections.routes');
+const expensesRoutes = require('./modules/expenses/expenses.routes');
 const whatsappRoutes = require('./modules/whatsapp/whatsapp.routes');
 
 const app = express();
@@ -52,6 +53,7 @@ app.use('/api/returns', returnsRoutes);
 app.use('/api/proformas', proformasRoutes);
 app.use('/api/cashboxes', cashboxesRoutes);
 app.use('/api/collections', collectionsRoutes);
+app.use('/api/expenses', expensesRoutes);
 app.use('/api/whatsapp', whatsappRoutes);
 
 app.use((req, res) => {

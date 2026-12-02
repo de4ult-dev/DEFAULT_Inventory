@@ -26,23 +26,10 @@ function normalizeCurrency(curr) {
     return trimmed;
 }
 
-function hasManagerApproval({
-    isApproved = false,
-    approvedBy = null,
-    permissions = [],
-    userRole = null,
-}) {
-    if (isApproved === true || Boolean(approvedBy)) return true;
-    if (
-        Array.isArray(permissions) &&
-        (permissions.includes('APPROVE_EXPENSE') || permissions.includes('MANAGER_APPROVAL'))
-    ) {
-        return true;
-    }
-    if (userRole && ['ADMIN', 'MANAGER'].includes(String(userRole).toUpperCase())) {
-        return true;
-    }
-    return false;
+// Approval comes ONLY from the authenticated user's role (SUPER_ADMIN or MANAGER).
+// Flags or lists passed in by a caller are ignored, same rule as price overrides.
+function hasManagerApproval({ userRole = null } = {}) {
+    return typeof userRole === 'string' && ['SUPER_ADMIN', 'MANAGER'].includes(userRole);
 }
 
 function getCashboxBalanceByCurrency(cashbox, currency) {
@@ -97,7 +84,7 @@ async function createExpense({
         throw err;
     }
 
-    if (requireApproval && !hasManagerApproval({ isApproved, approvedBy, permissions, userRole })) {
+    if (requireApproval && !hasManagerApproval({ userRole })) {
         const err = new Error('Manager approval is required to record this expense.');
         err.statusCode = 403;
         throw err;
@@ -171,7 +158,7 @@ async function createExpense({
                     paidCurrency: cashbox.currency,
                     exchangeRate: conv.rateUsed,
                     isLumpSum: Boolean(isLumpSum),
-                    approvedBy: approvedBy || (hasManagerApproval({ isApproved, approvedBy, permissions, userRole }) ? performedBy : null),
+                    approvedBy: hasManagerApproval({ userRole }) ? performedBy : null,
                     description,
                     date,
                     createdBy: performedBy,
@@ -232,7 +219,7 @@ async function cancelExpense({
         throw err;
     }
 
-    if (requireApproval && !hasManagerApproval({ isApproved, approvedBy, permissions, userRole })) {
+    if (requireApproval && !hasManagerApproval({ userRole })) {
         const err = new Error('Manager approval is required to cancel an expense.');
         err.statusCode = 403;
         throw err;
