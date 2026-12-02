@@ -6,7 +6,7 @@ const Payment = require('../invoices/payment');
 const { recordCashMovement } = require('../treasury/treasury.service');
 const { runInTransaction } = require('../../shared/utils/transaction');
 const { addMoney, subMoney, toDecimal } = require('../../shared/utils/money');
-const { assertValidCurrency } = require('../../shared/utils/guards');
+const { assertValidCurrency, assertNoConversion } = require('../../shared/utils/guards');
 const { getNextSequence } = require('../../shared/services/sequence.service');
 const { logAudit } = require('../../shared/services/audit.service');
 
@@ -152,6 +152,8 @@ async function createCollection({
 
         const debtCurrency = normalizeCurrency(rawDebtCurrency || paymentCurrency);
         assertValidCurrency(debtCurrency, 'debt currency');
+
+        assertNoConversion(paymentCurrency, debtCurrency, 'a collection');
 
         const { convertedAmount: settledAmount, rateUsed } = convertWithManualRate(
             amtDec,

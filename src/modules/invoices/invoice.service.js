@@ -8,7 +8,7 @@ const { deductStock, receiveStock } = require('../inventory/inventory.service');
 const { recordCashMovement } = require('../treasury/treasury.service');
 const { runInTransaction } = require('../../shared/utils/transaction');
 const { addMoney, subMoney, mulMoney, toDecimal } = require('../../shared/utils/money');
-const { assertValidCurrency, assertSameCurrency } = require('../../shared/utils/guards');
+const { assertValidCurrency, assertSameCurrency, assertNoConversion } = require('../../shared/utils/guards');
 const { getNextSequence } = require('../../shared/services/sequence.service');
 const { logAudit } = require('../../shared/services/audit.service');
 const { canOverridePrice } = require('../../shared/utils/pricePermission');
@@ -154,6 +154,9 @@ async function applyPaymentToInvoice({
 
     const invoiceCurrency = normalizeCurrency(rawTargetCurrency || paymentCurrency);
     assertValidCurrency(invoiceCurrency, 'invoice currency');
+
+    assertNoConversion(paymentCurrency, cashbox.currency, 'an invoice payment');
+    assertNoConversion(paymentCurrency, invoiceCurrency, 'an invoice payment');
 
     const invKey = invoiceCurrency === 'USD' ? 'usd' : 'kz';
     const remForCurr = toDecimal(invoice.remainingAmount[invKey]);
@@ -504,6 +507,12 @@ async function cancelInvoice({ invoiceId, reason = '', performedBy = null, date 
         const inv = await Invoice.findById(invoiceId).session(session);
         if (!inv) throw httpErr(404, 'Invoice not found.');
         if (inv.status === 'CANCELLED') throw httpErr(400, `Invoice ${inv.number} is already cancelled.`);
+
+        const ReturnInvoice = require('../returns/returnInvoice');
+        const returned = await ReturnInvoice.countDocuments({ invoiceId: inv._id }).session(session);
+        if (returned > 0) {
+            throw httpErr(400, `Invoice ${inv.number} already has returns, so it cannot be cancelled.`);
+        }
 
         const note = String(reason || '').trim() || `Cancelled invoice ${inv.number}`;
         const before = { status: inv.status, paidAmount: inv.paidAmount, remainingAmount: inv.remainingAmount };

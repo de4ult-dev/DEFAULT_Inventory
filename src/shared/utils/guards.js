@@ -35,6 +35,20 @@ function assertSameCurrency(leftCurrency, rightCurrency, context = 'operation') 
   }
 }
 
+// Invoices, returns and collections never convert between USD and Kz.
+// (Only container arrival costs may use a recorded manual rate.)
+function assertNoConversion(fromCurrency, toCurrency, context = 'operation') {
+  const from = assertValidCurrency(fromCurrency, 'source currency');
+  const to = assertValidCurrency(toCurrency, 'target currency');
+  if (from !== to) {
+    const err = new Error(
+      `Currency conversion is not allowed in ${context}: ${from} cannot be paid or settled in ${to}. Use a ${to} cashbox.`
+    );
+    err.statusCode = 400;
+    throw err;
+  }
+}
+
 function assertPositive(value, label = 'Amount') {
   if (!toDecimal(value).gt(0)) {
     const err = new Error(`${label} must be greater than zero.`);
@@ -91,6 +105,7 @@ function assertSufficientCash(currentBalance, requestedAmount, cashboxName = 'Ca
 }
 
 module.exports = {
+  assertNoConversion,
   ALLOWED_CURRENCIES,
   normalizeCurrency,
   assertValidCurrency,

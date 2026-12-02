@@ -60,6 +60,17 @@ const returnInvoiceSchema = new mongoose.Schema(
       unique: true,
       trim: true,
     },
+    // The sales invoice these items came back from (null for a standalone return)
+    invoiceId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Invoice',
+      default: null,
+    },
+    invoiceNumber: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     customerId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Customer',
@@ -107,5 +118,6 @@ const returnInvoiceSchema = new mongoose.Schema(
 
 returnInvoiceSchema.index({ customerId: 1, date: -1 });
 returnInvoiceSchema.index({ date: -1 });
+returnInvoiceSchema.index({ invoiceId: 1 });
 
 module.exports = mongoose.model('ReturnInvoice', returnInvoiceSchema);

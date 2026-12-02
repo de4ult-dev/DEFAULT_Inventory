@@ -78,6 +78,8 @@ const purchaseOrderSchema = new mongoose.Schema(
             currency: { type: String, enum: ['USD', 'Kz'], default: 'Kz' },
             cashboxId: { type: mongoose.Schema.Types.ObjectId, ref: 'Cashbox', default: null },
             exchangeRate: { type: Number, default: 1, min: 0 },
+            // Who typed the manual rate (the only place a manual rate is still allowed)
+            exchangeRateEnteredBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
         },
         totalAmount: {
             type: Number,

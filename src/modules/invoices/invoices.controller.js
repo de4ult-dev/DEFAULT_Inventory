@@ -3,6 +3,7 @@ const Invoice = require('./invoice');
 const InvoiceItem = require('./invoiceItems');
 const Payment = require('./payment');
 const { createInvoice, cancelInvoice } = require('./invoice.service');
+const { getReturnedQtyByProduct } = require('../returns/returns.service');
 
 const fail = (res, code, message) => res.status(code).json({ success: false, message });
 const validId = (id) => mongoose.Types.ObjectId.isValid(id);
@@ -75,7 +76,18 @@ async function getOne(req, res, next) {
       InvoiceItem.find({ invoiceId: inv._id }).lean(),
       Payment.find({ invoiceId: inv._id }).sort({ date: 1 }).lean(),
     ]);
-    res.json({ success: true, data: { ...toDto(inv), items: items.map(itemDto), payments: pays.map(paymentDto) } });
+    // How much of each product can still come back ("Return items" button).
+    const returned = await getReturnedQtyByProduct(inv._id);
+    const itemsOut = items.map((i) => ({
+      ...itemDto(i),
+      returnedQty: returned[String(i.productId)] || 0,
+    }));
+    const soldByProduct = {};
+    for (const i of items) soldByProduct[String(i.productId)] = (soldByProduct[String(i.productId)] || 0) + i.quantity;
+    for (const o of itemsOut) {
+      o.returnableQty = Math.max(0, +(soldByProduct[o.productId] - o.returnedQty).toFixed(6));
+    }
+    res.json({ success: true, data: { ...toDto(inv), items: itemsOut, payments: pays.map(paymentDto) } });
   } catch (e) { next(e); }
 }
 
@@ -109,7 +121,6 @@ async function create(req, res, next) {
       performedBy: req.user._id,
       date,
       userRole: req.user.role,
-      allowCustomPrice: ['SUPER_ADMIN', 'MANAGER'].includes(req.user.role),
     });
     res.status(201).json({
       success: true,

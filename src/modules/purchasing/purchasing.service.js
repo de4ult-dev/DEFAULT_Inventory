@@ -504,6 +504,7 @@ async function receiveContainer({
                         currency: extraCurrency,
                         cashboxId: additionalCosts.cashboxId || null,
                         exchangeRate: rateUsed,
+                        exchangeRateEnteredBy: additionalCosts.exchangeRate && rateUsed !== 1 ? performedBy : null,
                     },
                     totalAmount: goodsAmount,
                     date,

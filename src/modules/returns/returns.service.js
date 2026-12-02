@@ -2,11 +2,13 @@ const ReturnInvoice = require('./returnInvoice');
 const Customer = require('../customers/customer');
 const Product = require('../inventory/product');
 const Cashbox = require('../treasury/cashbox');
+const Invoice = require('../invoices/invoice');
+const InvoiceItem = require('../invoices/invoiceItems');
 const { receiveStock } = require('../inventory/inventory.service');
 const { recordCashMovement } = require('../treasury/treasury.service');
 const { runInTransaction } = require('../../shared/utils/transaction');
 const { addMoney, subMoney, mulMoney, toDecimal } = require('../../shared/utils/money');
-const { assertValidCurrency, assertSameCurrency } = require('../../shared/utils/guards');
+const { assertValidCurrency, assertSameCurrency, assertNoConversion } = require('../../shared/utils/guards');
 const { getNextSequence } = require('../../shared/services/sequence.service');
 const { logAudit } = require('../../shared/services/audit.service');
 const { canOverridePrice } = require('../../shared/utils/pricePermission');
@@ -87,7 +89,43 @@ function resolveReturnUnitPrice(product, priceList = 'CASH', explicitPrice = nul
     return toDecimal(mapped).toDecimalPlaces(4).toNumber();
 }
 
+function httpErr(statusCode, message) {
+    const err = new Error(message);
+    err.statusCode = statusCode;
+    return err;
+}
+
+/** Quantity already returned per product for one invoice: { productId: qty } */
+async function getReturnedQtyByProduct(invoiceId, session = null) {
+    const q = ReturnInvoice.find({ invoiceId });
+    if (session) q.session(session);
+    const docs = await q;
+    const out = {};
+    for (const d of docs) {
+        for (const it of d.items) {
+            const k = String(it.productId);
+            out[k] = toDecimal(out[k] || 0).plus(it.quantity).toNumber();
+        }
+    }
+    return out;
+}
+
+/** Quantity sold per product on one invoice: { productId: { qty, unitPrice, unitCost } } */
+async function getSoldByProduct(invoiceId, session = null) {
+    const q = InvoiceItem.find({ invoiceId });
+    if (session) q.session(session);
+    const rows = await q;
+    const out = {};
+    for (const r of rows) {
+        const k = String(r.productId);
+        if (!out[k]) out[k] = { qty: 0, unitPrice: r.unitPrice, unitCost: r.unitCostSnapshot || 0 };
+        out[k].qty = toDecimal(out[k].qty).plus(r.quantity).toNumber();
+    }
+    return out;
+}
+
 async function createReturnInvoice({
+    invoiceId = null,
     customerId = null,
     priceList = null,
     items = [],
@@ -114,6 +152,27 @@ async function createReturnInvoice({
                 err.statusCode = 404;
                 throw err;
             }
+        }
+
+        // Linked return: the invoice decides the customer, the price and how much can still come back.
+        let linkedInvoice = null;
+        let sold = null;
+        let alreadyReturned = null;
+        const requestedByProduct = {};
+        if (invoiceId) {
+            linkedInvoice = await Invoice.findById(invoiceId).session(session);
+            if (!linkedInvoice) throw httpErr(404, 'Invoice not found.');
+            if (linkedInvoice.status === 'CANCELLED') {
+                throw httpErr(400, `Invoice ${linkedInvoice.number} is cancelled, nothing can be returned from it.`);
+            }
+            if (customerId && String(customerId) !== String(linkedInvoice.customerId || '')) {
+                throw httpErr(400, 'customerId does not match the invoice customer.');
+            }
+            if (linkedInvoice.customerId) {
+                customer = await Customer.findById(linkedInvoice.customerId).session(session);
+            }
+            sold = await getSoldByProduct(linkedInvoice._id, session);
+            alreadyReturned = await getReturnedQtyByProduct(linkedInvoice._id, session);
         }
 
         const effectivePriceList = priceList || customer?.type || 'CASH';
@@ -148,14 +207,33 @@ async function createReturnInvoice({
             }
 
             const stockBucket = rawItem.stockBucket === 'DAMAGED' ? 'DAMAGED' : 'AVAILABLE';
-            const unitPrice = resolveReturnUnitPrice(product, effectivePriceList, rawItem.unitPrice, canOverride);
             const cleanQty = qtyDec.toDecimalPlaces(6).toNumber();
+
+            let unitPrice;
+            let linkedCost = null;
+            if (linkedInvoice) {
+                const key = String(product._id);
+                const line = sold[key];
+                if (!line) throw httpErr(400, `Product ${product.sku} is not on invoice ${linkedInvoice.number}.`);
+                if (rawItem.unitPrice !== undefined && rawItem.unitPrice !== null) {
+                    throw httpErr(400, 'A return from an invoice uses the invoice price; unitPrice cannot be set.');
+                }
+                requestedByProduct[key] = toDecimal(requestedByProduct[key] || 0).plus(cleanQty).toNumber();
+                const left = toDecimal(line.qty).minus(alreadyReturned[key] || 0);
+                if (toDecimal(requestedByProduct[key]).gt(left)) {
+                    throw httpErr(400, `Cannot return ${requestedByProduct[key]} of ${product.sku}: only ${left.toNumber()} left to return on invoice ${linkedInvoice.number}.`);
+                }
+                unitPrice = line.unitPrice;
+                linkedCost = line.unitCost;
+            } else {
+                unitPrice = resolveReturnUnitPrice(product, effectivePriceList, rawItem.unitPrice, canOverride);
+            }
             const lineTotal = mulMoney(cleanQty, unitPrice, 2);
 
             const returnUnitCost =
                 rawItem.unitCost !== undefined && rawItem.unitCost !== null
                     ? toDecimal(rawItem.unitCost).toDecimalPlaces(4).toNumber()
-                    : product.cost;
+                    : (linkedCost !== null ? linkedCost : product.cost);
 
             await receiveStock(
                 {
@@ -221,6 +299,9 @@ async function createReturnInvoice({
             const targetReturnCurr = normalizeCurrency(ref.targetCurrency || refCurr);
             assertValidCurrency(targetReturnCurr, 'target return currency');
 
+            assertNoConversion(refCurr, cashbox.currency, 'a return refund');
+            assertNoConversion(refCurr, targetReturnCurr, 'a return refund');
+
             const { convertedAmount: cashboxAmtRounded } = convertWithManualRate(
                 amtDec,
                 refCurr,
@@ -275,6 +356,13 @@ async function createReturnInvoice({
             throw err;
         }
 
+        if (linkedInvoice && !customer) {
+            // Walk-in sale was paid in cash, so the money goes back in cash.
+            if (!toDecimal(finalRefunded.usd).eq(finalTotals.usd) || !toDecimal(finalRefunded.kz).eq(finalTotals.kz)) {
+                throw httpErr(400, 'A return from a walk-in invoice must be refunded in full from a cashbox.');
+            }
+        }
+
         const finalCredited = customer
             ? {
                 usd: subMoney(finalTotals.usd, finalRefunded.usd, 2),
@@ -284,6 +372,8 @@ async function createReturnInvoice({
 
         const returnDoc = new ReturnInvoice({
             number: returnNumber,
+            invoiceId: linkedInvoice ? linkedInvoice._id : null,
+            invoiceNumber: linkedInvoice ? linkedInvoice.number : '',
             customerId: customer ? customer._id : null,
             customerNameSnapshot: customer ? customer.name : 'Walk-in Customer',
             date,
@@ -346,5 +436,6 @@ async function createReturnInvoice({
 
 module.exports = {
     createReturnInvoice,
+    getReturnedQtyByProduct,
     convertWithManualRate,
 };
