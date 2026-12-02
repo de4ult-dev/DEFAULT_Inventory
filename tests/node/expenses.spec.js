@@ -56,7 +56,7 @@ describe('expenses: create', () => {
   it('a USD expense from a Kz cashbox needs a rate, and shows what really left', async () => {
     assert.equal((await post(acc, '/api/expenses', exp({ category: 'OFFICE', amount: 1, currency: 'USD' }))).status, 400);
     assert.equal(await box(boxKz), 7500);
-    const r = await post(acc, '/api/expenses', exp({ category: 'OFFICE', amount: 1, currency: 'USD', exchangeRate: 900, isLumpSum: false }));
+    const r = await post(acc, '/api/expenses', exp({ category: 'OFFICE', amount: 1, currency: 'USD', exchangeRate: 900, isLumpSum: false, description: 'Office paper' }));
     assert.equal(r.status, 201, JSON.stringify(r.body));
     e2 = r.body.data;
     assert.equal(e2.amount, 1);
