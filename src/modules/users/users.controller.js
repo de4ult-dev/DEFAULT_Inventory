@@ -1,11 +1,12 @@
 const crypto = require('crypto');
 const mongoose = require('mongoose');
 const User = require('./user');
+const perms = require('../../shared/permissions');
 const RefreshToken = require('../auth/refreshToken');
 const { hashPassword } = require('../auth/auth.service');
 const { logAudit } = require('../../shared/services/audit.service');
 
-const ROLES = ['SUPER_ADMIN', 'MANAGER', 'ACCOUNTANT', 'SALES', 'WAREHOUSE', 'VIEWER'];
+const ROLES = ['SUPER_ADMIN', 'MANAGER', 'ACCOUNTANT', 'SALES', 'WAREHOUSE', 'VIEWER', 'CONTROLLER'];
 const fail = (res, code, message) => res.status(code).json({ success: false, message });
 const validId = (id) => mongoose.Types.ObjectId.isValid(id);
 const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -19,6 +20,8 @@ function toDto(u) {
     username: u.username,
     role: u.role,
     permissions: u.permissions || [],
+    modulePermissions: u.modulePermissions || {},
+    effectivePermissions: perms.effectivePermissions(u),
     isActive: !!u.isActive,
     lastLoginAt: u.lastLoginAt || null,
     status: !u.isActive ? 'SUSPENDED' : u.lockedAt ? 'LOCKED' : 'ACTIVE',
@@ -29,7 +32,7 @@ function toDto(u) {
   };
 }
 // What gets written to the audit log: never a password or hash.
-const snap = (u) => ({ fullName: u.fullName, email: u.email, username: u.username, role: u.role, permissions: u.permissions || [], isActive: !!u.isActive });
+const snap = (u) => ({ fullName: u.fullName, email: u.email, username: u.username, role: u.role, permissions: u.permissions || [], modulePermissions: u.modulePermissions || {}, isActive: !!u.isActive });
 
 // Temporary password: 12 characters, no look-alike characters (0/O, 1/l/I). Shown once to the admin.
 const TEMP_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
@@ -85,6 +88,18 @@ async function list(req, res, next) {
   } catch (err) { next(err); }
 }
 
+// GET /api/users/permissions/matrix: modules, levels and the default level of each role
+async function matrix(req, res) {
+  res.json({
+    success: true,
+    data: {
+      levels: perms.LEVELS,
+      modules: perms.MODULES,
+      roles: Object.fromEntries(ROLES.map((r) => [r, perms.effectivePermissions({ role: r })])),
+    },
+  });
+}
+
 // GET /api/users/:id
 async function get(req, res, next) {
   try {
@@ -112,10 +127,15 @@ async function create(req, res, next) {
       permissions = cleanPermissions(b.permissions);
       if (!permissions) return fail(res, 400, 'permissions must be a list of strings.');
     }
+    let modulePermissions = {};
+    if (b.modulePermissions !== undefined) {
+      modulePermissions = perms.cleanOverrides(b.modulePermissions);
+      if (!modulePermissions) return fail(res, 400, 'modulePermissions must map a module to NONE, VIEW, EDIT or FULL.');
+    }
     const tempPassword = temp ? generateTempPassword() : null;
     const passwordHash = await hashPassword(temp ? tempPassword : b.password);
     const u = await User.create({
-      fullName, email, username, passwordHash, role, permissions, isActive: true,
+      fullName, email, username, passwordHash, role, permissions, modulePermissions, isActive: true,
       mustChangePassword: temp || b.mustChangePassword === true,
       companyName: String(b.companyName || req.user.companyName || '').trim() || req.user.companyName,
     });
@@ -152,6 +172,12 @@ async function update(req, res, next) {
       const p = cleanPermissions(b.permissions);
       if (!p) return fail(res, 400, 'permissions must be a list of strings.');
       u.permissions = p;
+    }
+    if (b.modulePermissions !== undefined) {
+      const mp = perms.cleanOverrides(b.modulePermissions);
+      if (!mp) return fail(res, 400, 'modulePermissions must map a module to NONE, VIEW, EDIT or FULL.');
+      u.modulePermissions = mp;
+      u.markModified('modulePermissions');
     }
     let loseAdmin = false;
     if (b.role !== undefined) {
@@ -237,4 +263,4 @@ async function signOutAll(req, res, next) {
   } catch (err) { next(err); }
 }
 
-module.exports = { roles, list, get, create, update, resetPassword, unlock, signOutAll, toDto, ROLES };
+module.exports = { roles, matrix, list, get, create, update, resetPassword, unlock, signOutAll, toDto, ROLES };

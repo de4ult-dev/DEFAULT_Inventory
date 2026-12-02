@@ -1,4 +1,5 @@
 const { verifyAccessToken, userIdFromClaims } = require('../config/jwt');
+const { denial } = require('../permissions');
 const User = require('../../modules/users/user');
 
 // Routes a user with a temporary password may still call.
@@ -41,6 +42,11 @@ async function authMiddleware(req, res, next) {
                     message: 'You must change your temporary password before continuing.',
                 });
             }
+        }
+
+        const denied = denial(user, req);
+        if (denied) {
+            return res.status(403).json({ success: false, message: denied });
         }
 
         req.user = user;

@@ -33,7 +33,7 @@ const userSchema = new mongoose.Schema(
         },
         role: {
             type: String,
-            enum: ['SUPER_ADMIN', 'MANAGER', 'ACCOUNTANT', 'SALES', 'WAREHOUSE', 'VIEWER'],
+            enum: ['SUPER_ADMIN', 'MANAGER', 'ACCOUNTANT', 'SALES', 'WAREHOUSE', 'VIEWER', 'CONTROLLER'],
             required: true,
             default: 'SALES',
         },
@@ -41,6 +41,8 @@ const userSchema = new mongoose.Schema(
             type: [String],
             default: [],
         },
+        // Per-user overrides of the role defaults: { module: 'NONE'|'VIEW'|'EDIT'|'FULL' } (see shared/permissions.js)
+        modulePermissions: { type: mongoose.Schema.Types.Mixed, default: {} },
         isActive: {
             type: Boolean,
             default: true,

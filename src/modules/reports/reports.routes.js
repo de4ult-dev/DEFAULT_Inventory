@@ -4,7 +4,7 @@ const ctrl = require('./reports.controller');
 const { authMiddleware, authorizeRoles } = require('../../shared/middlewares/auth.middleware');
 
 router.use(authMiddleware);
-router.use(authorizeRoles('SUPER_ADMIN', 'MANAGER', 'ACCOUNTANT', 'VIEWER'));
+router.use(authorizeRoles('SUPER_ADMIN', 'MANAGER', 'ACCOUNTANT', 'VIEWER', 'CONTROLLER'));
 
 router.get('/sales', ctrl.sales);
 router.get('/expenses', ctrl.expenses);
