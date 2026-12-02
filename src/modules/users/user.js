@@ -49,6 +49,13 @@ const userSchema = new mongoose.Schema(
             type: Date,
             default: null,
         },
+        // Sign-in lockout: counts wrong passwords in a row; lockedAt is set when the limit is reached.
+        failedLoginAttempts: { type: Number, default: 0 },
+        lockedAt: { type: Date, default: null },
+        // Set when an admin gives a temporary password; every route except change-password is blocked until it is changed.
+        mustChangePassword: { type: Boolean, default: false },
+        // Part of every access token. Raising it signs the user out of all sessions.
+        tokenVersion: { type: Number, default: 0 },
           resetPasswordTokenHash: {
         type: String,
         default: null,

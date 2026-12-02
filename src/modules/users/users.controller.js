@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const mongoose = require('mongoose');
 const User = require('./user');
 const RefreshToken = require('../auth/refreshToken');
@@ -20,11 +21,25 @@ function toDto(u) {
     permissions: u.permissions || [],
     isActive: !!u.isActive,
     lastLoginAt: u.lastLoginAt || null,
+    status: !u.isActive ? 'SUSPENDED' : u.lockedAt ? 'LOCKED' : 'ACTIVE',
+    failedLoginAttempts: u.failedLoginAttempts || 0,
+    lockedAt: u.lockedAt || null,
+    mustChangePassword: !!u.mustChangePassword,
     createdAt: u.createdAt,
   };
 }
 // What gets written to the audit log: never a password or hash.
 const snap = (u) => ({ fullName: u.fullName, email: u.email, username: u.username, role: u.role, permissions: u.permissions || [], isActive: !!u.isActive });
+
+// Temporary password: 12 characters, no look-alike characters (0/O, 1/l/I). Shown once to the admin.
+const TEMP_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+function generateTempPassword(len = 12) {
+  let out = '';
+  for (let i = 0; i < len; i += 1) out += TEMP_CHARS[crypto.randomInt(TEMP_CHARS.length)];
+  return out;
+}
+
+const revokeSessions = (userId) => RefreshToken.updateMany({ userId, revokedAt: null }, { $set: { revokedAt: new Date() } });
 
 function cleanPermissions(p) {
   if (!Array.isArray(p) || p.some((x) => typeof x !== 'string')) return null;
@@ -87,7 +102,8 @@ async function create(req, res, next) {
     const fullName = String(b.fullName || '').trim();
     const email = String(b.email || '').trim().toLowerCase();
     const username = String(b.username || '').trim().toLowerCase();
-    if (!fullName || !email || !username || !b.password) return fail(res, 400, 'fullName, email, username and password are required.');
+    const temp = b.generateTemporaryPassword === true;
+    if (!fullName || !email || !username || (!b.password && !temp)) return fail(res, 400, 'fullName, email, username and password (or generateTemporaryPassword) are required.');
     if (!/^\S+@\S+\.\S+$/.test(email)) return fail(res, 400, 'Invalid email.');
     const role = String(b.role || 'SALES').toUpperCase();
     if (!ROLES.includes(role)) return fail(res, 400, 'Invalid role.');
@@ -96,13 +112,15 @@ async function create(req, res, next) {
       permissions = cleanPermissions(b.permissions);
       if (!permissions) return fail(res, 400, 'permissions must be a list of strings.');
     }
-    const passwordHash = await hashPassword(b.password);
+    const tempPassword = temp ? generateTempPassword() : null;
+    const passwordHash = await hashPassword(temp ? tempPassword : b.password);
     const u = await User.create({
       fullName, email, username, passwordHash, role, permissions, isActive: true,
+      mustChangePassword: temp || b.mustChangePassword === true,
       companyName: String(b.companyName || req.user.companyName || '').trim() || req.user.companyName,
     });
     await logAudit({ entityType: 'User', entityId: u._id, entityNumber: u.username, action: 'CREATE', reason: 'User created', after: snap(u), performedBy: req.user._id });
-    res.status(201).json({ success: true, data: toDto(u) });
+    res.status(201).json({ success: true, data: toDto(u), ...(temp ? { temporaryPassword: tempPassword } : {}) });
   } catch (err) {
     if (err.statusCode === 400) return fail(res, 400, err.message);
     if (dup(err, res)) return;
@@ -155,7 +173,7 @@ async function update(req, res, next) {
       return fail(res, 400, 'There must be at least one active super admin.');
     }
     await u.save();
-    if (deactivating) await RefreshToken.updateMany({ userId: u._id, revokedAt: null }, { $set: { revokedAt: new Date() } });
+    if (deactivating) { await User.updateOne({ _id: u._id }, { $inc: { tokenVersion: 1 } }); await revokeSessions(u._id); }
     await logAudit({ entityType: 'User', entityId: u._id, entityNumber: u.username, action: 'UPDATE', reason: deactivating ? 'User deactivated' : 'User updated', before, after: snap(u), performedBy: req.user._id });
     res.json({ success: true, data: toDto(u) });
   } catch (err) {
@@ -164,21 +182,59 @@ async function update(req, res, next) {
   }
 }
 
-// POST /api/users/:id/reset-password  (SUPER_ADMIN): { password }
+// POST /api/users/:id/reset-password  (SUPER_ADMIN)
+// { password, mustChangePassword? } or { generateTemporaryPassword: true } (the temporary password is returned once).
+// Also unlocks the account and signs the user out everywhere.
 async function resetPassword(req, res, next) {
   try {
     if (!validId(req.params.id)) return fail(res, 400, 'Invalid user id.');
     const u = await User.findById(req.params.id);
     if (!u) return fail(res, 404, 'User not found.');
-    u.passwordHash = await hashPassword((req.body || {}).password);
+    const b = req.body || {};
+    const temp = b.generateTemporaryPassword === true;
+    const tempPassword = temp ? generateTempPassword() : null;
+    u.passwordHash = await hashPassword(temp ? tempPassword : b.password);
+    u.mustChangePassword = temp || b.mustChangePassword === true;
+    u.failedLoginAttempts = 0;
+    u.lockedAt = null;
+    u.tokenVersion = Number(u.tokenVersion || 0) + 1;
     await u.save();
-    await RefreshToken.updateMany({ userId: u._id, revokedAt: null }, { $set: { revokedAt: new Date() } });
-    await logAudit({ entityType: 'User', entityId: u._id, entityNumber: u.username, action: 'UPDATE', reason: 'Password reset by admin', after: { passwordUpdatedAt: new Date() }, performedBy: req.user._id });
-    res.json({ success: true, message: 'Password updated.' });
+    await revokeSessions(u._id);
+    await logAudit({ entityType: 'User', entityId: u._id, entityNumber: u.username, action: 'UPDATE', reason: 'Password reset by admin', after: { passwordUpdatedAt: new Date(), mustChangePassword: u.mustChangePassword }, performedBy: req.user._id });
+    res.json({ success: true, message: 'Password updated.', ...(temp ? { temporaryPassword: tempPassword } : {}) });
   } catch (err) {
     if (err.statusCode === 400) return fail(res, 400, err.message);
     next(err);
   }
 }
 
-module.exports = { roles, list, get, create, update, resetPassword, toDto, ROLES };
+// POST /api/users/:id/unlock  (SUPER_ADMIN)
+async function unlock(req, res, next) {
+  try {
+    if (!validId(req.params.id)) return fail(res, 400, 'Invalid user id.');
+    const u = await User.findById(req.params.id);
+    if (!u) return fail(res, 404, 'User not found.');
+    if (!u.lockedAt && !u.failedLoginAttempts) return fail(res, 400, 'Account is not locked.');
+    u.lockedAt = null;
+    u.failedLoginAttempts = 0;
+    await u.save();
+    await logAudit({ entityType: 'User', entityId: u._id, entityNumber: u.username, action: 'UPDATE', reason: 'Account unlocked by admin', after: { locked: false }, performedBy: req.user._id });
+    res.json({ success: true, data: toDto(u) });
+  } catch (err) { next(err); }
+}
+
+// POST /api/users/:id/sign-out-all  (SUPER_ADMIN): ends every session of the user
+async function signOutAll(req, res, next) {
+  try {
+    if (!validId(req.params.id)) return fail(res, 400, 'Invalid user id.');
+    const u = await User.findById(req.params.id);
+    if (!u) return fail(res, 404, 'User not found.');
+    u.tokenVersion = Number(u.tokenVersion || 0) + 1;
+    await u.save();
+    await revokeSessions(u._id);
+    await logAudit({ entityType: 'User', entityId: u._id, entityNumber: u.username, action: 'UPDATE', reason: 'All sessions ended by admin', after: { sessionsEndedAt: new Date() }, performedBy: req.user._id });
+    res.json({ success: true, message: 'All sessions ended.' });
+  } catch (err) { next(err); }
+}
+
+module.exports = { roles, list, get, create, update, resetPassword, unlock, signOutAll, toDto, ROLES };

@@ -41,7 +41,7 @@ const refreshSecret = () => readSecret('JWT_REFRESH_SECRET');
 function signAccessToken(user, { expiresIn, extraClaims = {} } = {}) {
     const id = String(user._id || user.id);
     return jwt.sign(
-        { ...extraClaims, id, sub: id, username: user.username, role: user.role },
+        { ...extraClaims, id, sub: id, username: user.username, role: user.role, tv: Number(user.tokenVersion || 0) },
         accessSecret(),
         { expiresIn: expiresIn || process.env.JWT_ACCESS_TTL || '15m' }
     );
