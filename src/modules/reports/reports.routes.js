@@ -10,6 +10,7 @@ router.get('/sales', ctrl.sales);
 router.get('/expenses', ctrl.expenses);
 router.get('/collections', ctrl.collections);
 router.get('/party-balances', ctrl.partyBalances);
+router.get('/debts-aging', ctrl.debtsAging);
 router.get('/inventory-valuation', ctrl.inventoryValuation);
 
 module.exports = router;

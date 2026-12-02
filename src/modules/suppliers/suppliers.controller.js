@@ -1,5 +1,9 @@
 const mongoose = require('mongoose');
 const Supplier = require('./supplier');
+const PurchaseOrder = require('../purchasing/purchaseOrder');
+const SupplierPayment = require('../supplier-payments/supplierPayment');
+const OpeningBalance = require('../opening-balances/openingBalance');
+const { toDecimal } = require('../../shared/utils/money');
 
 function toDto(s) {
   return {
@@ -99,4 +103,93 @@ async function setStatus(req, res, next) {
   } catch (e) { next(e); }
 }
 
-module.exports = { list, getOne, create, update, setStatus };
+// GET /api/suppliers/:id/statement?from=&to=&type=order|receipt|local|payment|opening
+// What we owe the supplier, entry by entry, one running balance PER currency (never summed or converted).
+// Container receipts are shown for information (the goods were already charged on the order; only a price
+// difference moves the balance), so `reconciliation.difference` shows any gap to the stored balance.
+async function statement(req, res, next) {
+  try {
+    if (!validId(req.params.id)) return fail(res, 400, 'Invalid supplier id.');
+    const sup = await Supplier.findById(req.params.id).lean();
+    if (!sup) return fail(res, 404, 'Supplier not found.');
+    let from = null; let to = null;
+    if (req.query.from) { from = new Date(req.query.from); if (isNaN(from)) return fail(res, 400, 'Invalid from date.'); }
+    if (req.query.to) {
+      to = new Date(req.query.to); if (isNaN(to)) return fail(res, 400, 'Invalid to date.');
+      if (/^\d{4}-\d{2}-\d{2}$/.test(String(req.query.to))) to.setUTCHours(23, 59, 59, 999);
+    }
+    const wanted = String(req.query.type || '').toLowerCase();
+    const TYPES = { order: 'CONTAINER_ORDER', receipt: 'CONTAINER_RECEIPT', local: 'LOCAL_PURCHASE', payment: 'PAYMENT', opening: 'OPENING_BALANCE' };
+    if (wanted && !TYPES[wanted]) return fail(res, 400, 'Invalid type.');
+
+    const sid = sup._id;
+    const [orders, payments, openings] = await Promise.all([
+      PurchaseOrder.find({ supplierId: sid }).lean(),
+      SupplierPayment.find({ supplierId: sid }).lean(),
+      OpeningBalance.find({ kind: 'SUPPLIER', partyId: sid, status: 'POSTED' }).lean(),
+    ]);
+    const entries = [];
+    for (const o of orders) {
+      if (o.status === 'DRAFT') continue;
+      const cancelled = o.status === 'CANCELLED';
+      if (o.type === 'CONTAINER_RECEIPT') {
+        entries.push({ entryType: 'CONTAINER_RECEIPT', referenceNumber: o.number, date: o.date, status: o.status, currency: o.currency, amount: o.goodsAmount, effect: 0, informational: true });
+      } else if (o.type === 'LOCAL_PURCHASE') {
+        if (o.status !== 'RECEIVED') continue; // only a received local purchase is owed
+        entries.push({ entryType: 'LOCAL_PURCHASE', referenceNumber: o.number, date: o.date, status: o.status, currency: o.currency, amount: o.goodsAmount, effect: o.goodsAmount });
+      } else {
+        entries.push({ entryType: 'CONTAINER_ORDER', referenceNumber: o.number, date: o.date, status: o.status, currency: o.currency, amount: o.goodsAmount, effect: cancelled ? 0 : o.goodsAmount });
+      }
+    }
+    for (const p of payments) {
+      entries.push({ entryType: 'PAYMENT', referenceNumber: p.number, date: p.date, status: p.status, currency: p.currency, amount: p.amount, effect: p.status === 'CANCELLED' ? 0 : -p.amount, notes: p.notes || '' });
+    }
+    for (const b of openings) {
+      entries.push({ entryType: 'OPENING_BALANCE', referenceNumber: b.number, date: b.date, status: b.status, currency: b.currency, amount: b.amount, effect: b.amount, notes: b.notes || '' });
+    }
+    entries.sort((a, b) => new Date(a.date) - new Date(b.date) || String(a.referenceNumber).localeCompare(String(b.referenceNumber)));
+
+    const key = (c) => (c === 'USD' ? 'usd' : 'kz');
+    const run = { usd: toDecimal(0), kz: toDecimal(0) };
+    const opening = { usd: 0, kz: 0 };
+    const out = [];
+    let openingTaken = false;
+    for (const e of entries) {
+      if (to && new Date(e.date) > to) continue;
+      if (from && new Date(e.date) < from) { run[key(e.currency)] = run[key(e.currency)].plus(e.effect); continue; }
+      if (!openingTaken) { opening.usd = run.usd.toDecimalPlaces(2).toNumber(); opening.kz = run.kz.toDecimalPlaces(2).toNumber(); openingTaken = true; }
+      run[key(e.currency)] = run[key(e.currency)].plus(e.effect);
+      out.push({ ...e, runningBalance: { usd: run.usd.toDecimalPlaces(2).toNumber(), kz: run.kz.toDecimalPlaces(2).toNumber() } });
+    }
+    if (!openingTaken) { opening.usd = run.usd.toDecimalPlaces(2).toNumber(); opening.kz = run.kz.toDecimalPlaces(2).toNumber(); }
+    const closing = { usd: run.usd.toDecimalPlaces(2).toNumber(), kz: run.kz.toDecimalPlaces(2).toNumber() };
+    const charged = { usd: 0, kz: 0 }; const paid = { usd: 0, kz: 0 };
+    out.forEach((e) => { if (e.effect > 0) charged[key(e.currency)] += e.effect; if (e.effect < 0) paid[key(e.currency)] -= e.effect; });
+    const data = wanted ? out.filter((e) => e.entryType === TYPES[wanted]) : out;
+
+    // Whole-history check against the stored balance (not limited by from/to)
+    const all = { usd: toDecimal(0), kz: toDecimal(0) };
+    entries.forEach((e) => { all[key(e.currency)] = all[key(e.currency)].plus(e.effect); });
+    const stored = { usd: sup.balances?.usd || 0, kz: sup.balances?.kz || 0 };
+    res.json({
+      success: true,
+      supplier: toDto(sup),
+      summary: {
+        openingBalance: opening,
+        charged: { usd: toDecimal(charged.usd).toDecimalPlaces(2).toNumber(), kz: toDecimal(charged.kz).toDecimalPlaces(2).toNumber() },
+        paid: { usd: toDecimal(paid.usd).toDecimalPlaces(2).toNumber(), kz: toDecimal(paid.kz).toDecimalPlaces(2).toNumber() },
+        closingBalance: closing,
+        currentBalance: stored,
+      },
+      reconciliation: {
+        fromEntries: { usd: all.usd.toDecimalPlaces(2).toNumber(), kz: all.kz.toDecimalPlaces(2).toNumber() },
+        stored,
+        difference: { usd: toDecimal(stored.usd).minus(all.usd).toDecimalPlaces(2).toNumber(), kz: toDecimal(stored.kz).minus(all.kz).toDecimalPlaces(2).toNumber() },
+      },
+      total: data.length,
+      data,
+    });
+  } catch (e) { next(e); }
+}
+
+module.exports = { list, getOne, create, update, setStatus, statement };

@@ -2,6 +2,9 @@ const mongoose = require('mongoose');
 const Invoice = require('../invoices/invoice');
 const Customer = require('../customers/customer');
 const Supplier = require('../suppliers/supplier');
+const Payment = require('../invoices/payment');
+const Collection = require('../collections/collection');
+const SupplierPayment = require('../supplier-payments/supplierPayment');
 const { toDto: invoiceDto, returnedMap } = require('../invoices/invoices.controller');
 const { toDto: expenseDto } = require('../expenses/expenses.controller');
 const { toDto: collectionDto } = require('../collections/collections.controller');
@@ -12,6 +15,7 @@ const { toDecimal } = require('../../shared/utils/money');
 const fail = (res, code, message) => res.status(code).json({ success: false, message });
 const validId = (id) => mongoose.Types.ObjectId.isValid(id);
 const n2 = (d) => toDecimal(d).toDecimalPlaces(2).toNumber();
+const day = (d) => new Date(d).toISOString().slice(0, 10);
 
 // "2026-12-02" as a "to" date means the end of that day.
 function parseRange(q) {
@@ -93,19 +97,49 @@ async function collections(req, res, next) {
 async function partyBalances(req, res, next) {
   try {
     const onlyOpen = String(req.query.onlyOpen || '') === 'true';
-    const [cs, ss] = await Promise.all([
+    let asOf = new Date();
+    if (req.query.asOf) {
+      asOf = new Date(req.query.asOf);
+      if (isNaN(asOf)) return fail(res, 400, 'Invalid asOf date.');
+      if (/^\d{4}-\d{2}-\d{2}$/.test(String(req.query.asOf))) asOf.setUTCHours(23, 59, 59, 999);
+    }
+    const [cs, ss, lastPay, lastColl, lastSup] = await Promise.all([
       Customer.find({ isActive: { $ne: false } }).sort({ name: 1 }).lean(),
       Supplier.find({ isActive: { $ne: false } }).sort({ name: 1 }).lean(),
+      Payment.aggregate([{ $match: { date: { $lte: asOf }, customerId: { $ne: null } } }, { $group: { _id: '$customerId', d: { $max: '$date' } } }]),
+      Collection.aggregate([{ $match: { status: { $ne: 'CANCELLED' }, date: { $lte: asOf } } }, { $group: { _id: '$customerId', d: { $max: '$date' } } }]),
+      SupplierPayment.aggregate([{ $match: { status: 'POSTED', date: { $lte: asOf } } }, { $group: { _id: '$supplierId', d: { $max: '$date' } } }]),
     ]);
-    let customers = cs.map((c) => ({
-      id: String(c._id), name: c.name, phone: c.phone || '',
-      balance: { usd: c.balances?.usd || 0, kz: c.balances?.kz || 0 },
-      credit: { usd: c.creditBalances?.usd || 0, kz: c.creditBalances?.kz || 0 },
-    }));
-    let suppliers = ss.map((s) => ({
-      id: String(s._id), name: s.name, type: s.type,
-      balance: { usd: s.balances?.usd || 0, kz: s.balances?.kz || 0 },
-    }));
+    const lastOf = {};
+    [...lastPay, ...lastColl].forEach((r) => { const k = String(r._id); if (!lastOf[k] || r.d > lastOf[k]) lastOf[k] = r.d; });
+    const lastSupOf = {}; lastSup.forEach((r) => { lastSupOf[String(r._id)] = r.d; });
+    const daysSince = (d) => (d ? Math.max(0, Math.floor((asOf - new Date(d)) / 86400000)) : null);
+    const OVERDUE_DAYS = 30;
+    // lastPayment = latest invoice payment or non-cancelled collection. overdue = owes money and
+    // has paid nothing for more than 30 days (or never). Balances are always the current ones.
+    let customers = cs.map((c) => {
+      const last = lastOf[String(c._id)] || null;
+      const days = daysSince(last);
+      const owes = (c.balances?.usd || 0) > 0 || (c.balances?.kz || 0) > 0;
+      return {
+        id: String(c._id), name: c.name, phone: c.phone || '',
+        balance: { usd: c.balances?.usd || 0, kz: c.balances?.kz || 0 },
+        credit: { usd: c.creditBalances?.usd || 0, kz: c.creditBalances?.kz || 0 },
+        lastPayment: last ? day(last) : null,
+        daysSincePayment: days,
+        overdue: owes && (days === null || days > OVERDUE_DAYS),
+      };
+    });
+    let suppliers = ss.map((s) => {
+      const last = lastSupOf[String(s._id)] || null;
+      return {
+        id: String(s._id), name: s.name, type: s.type,
+        balance: { usd: s.balances?.usd || 0, kz: s.balances?.kz || 0 },
+        lastPayment: last ? day(last) : null,
+        daysSincePayment: daysSince(last),
+      };
+    });
+    if (String(req.query.overdue || '') === 'true') customers = customers.filter((c) => c.overdue);
     if (onlyOpen) {
       customers = customers.filter((c) => c.balance.usd || c.balance.kz || c.credit.usd || c.credit.kz);
       suppliers = suppliers.filter((s) => s.balance.usd || s.balance.kz);
@@ -115,6 +149,8 @@ async function partyBalances(req, res, next) {
     suppliers.forEach((s) => addPair(pay, s.balance));
     res.json({
       success: true,
+      asOf: day(asOf),
+      overdueCustomers: customers.filter((c) => c.overdue).length,
       summary: { customersOweUs: outPair(recv), weOweCustomers: outPair(cred), weOweSuppliers: outPair(pay) },
       customers,
       suppliers,
@@ -130,4 +166,42 @@ async function inventoryValuation(req, res, next) {
   } catch (e) { next(e); }
 }
 
-module.exports = { sales, expenses, collections, partyBalances, inventoryValuation };
+// GET /api/reports/debts-aging?customerId=
+// Open invoice amounts (net of returns) in age buckets, per currency. Age counts from the due date,
+// or from the invoice date when there is none. Not yet due = current.
+async function debtsAging(req, res, next) {
+  try {
+    const q = { status: { $ne: 'CANCELLED' } };
+    if (req.query.customerId) {
+      if (!validId(req.query.customerId)) return fail(res, 400, 'Invalid customerId.');
+      q.customerId = req.query.customerId;
+    }
+    const rows = await Invoice.find(q).lean();
+    const ret = await returnedMap(rows.map((r) => r._id));
+    const names = ['current', 'd1_30', 'd31_60', 'd61_90', 'over90'];
+    const buckets = {}; names.forEach((b) => { buckets[b] = pair(); });
+    const byCustomer = {};
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    for (const inv of rows) {
+      const d = invoiceDto(inv, ret[String(inv._id)]);
+      if (!d.open.usd && !d.open.kz) continue;
+      const base = new Date(inv.dueDate || inv.date); base.setHours(0, 0, 0, 0);
+      const age = Math.floor((today - base) / 86400000);
+      const b = age <= 0 ? 'current' : age <= 30 ? 'd1_30' : age <= 60 ? 'd31_60' : age <= 90 ? 'd61_90' : 'over90';
+      addPair(buckets[b], d.open);
+      const key = String(inv.customerId || 'walkin');
+      if (!byCustomer[key]) { byCustomer[key] = { customerId: inv.customerId ? key : null, customer: d.customer, buckets: {}, invoices: 0 }; names.forEach((x) => { byCustomer[key].buckets[x] = pair(); }); }
+      addPair(byCustomer[key].buckets[b], d.open); byCustomer[key].invoices += 1;
+    }
+    const fmt = (bk) => Object.fromEntries(names.map((x) => [x, outPair(bk[x])]));
+    const total = pair(); names.forEach((x) => addPair(total, { usd: buckets[x].usd.toNumber(), kz: buckets[x].kz.toNumber() }));
+    res.json({
+      success: true,
+      total: outPair(total),
+      buckets: fmt(buckets),
+      customers: Object.values(byCustomer).map((c) => ({ ...c, buckets: fmt(c.buckets) })),
+    });
+  } catch (e) { next(e); }
+}
+
+module.exports = { sales, expenses, collections, partyBalances, debtsAging, inventoryValuation };

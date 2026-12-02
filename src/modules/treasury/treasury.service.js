@@ -362,7 +362,140 @@ async function getCashboxLedger(cashboxId, { from = null, to = null, limit = 200
   };
 }
 
+const httpErr = (statusCode, message) => Object.assign(new Error(message), { statusCode });
+const escRx = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const byNewest = { date: -1, createdAt: -1, _id: -1 };
+
+/**
+ * Movements of one cashbox with opening and closing balance for the period.
+ * opening = balance after the last movement before `from` (0 if there was none; with no `from`, the balance before the first movement).
+ * closing = balance after the last movement up to `to` (the opening balance if there was none).
+ */
+async function getCashboxMovements({ cashboxId, from = null, to = null, direction = null, category = null, search = null, limit = 200 }) {
+  const box = await Cashbox.findById(cashboxId).lean();
+  if (!box) throw httpErr(404, 'Cashbox not found.');
+  const q = { cashboxId: box._id };
+  const d = String(direction || '').toUpperCase();
+  if (['IN', 'OUT'].includes(d)) q.direction = d;
+  if (category) q.category = String(category).toUpperCase();
+  const range = {};
+  if (from && !isNaN(new Date(from))) range.$gte = new Date(from);
+  if (to && !isNaN(new Date(to))) range.$lte = new Date(to);
+  if (Object.keys(range).length) q.date = range;
+  if (search) {
+    const rx = new RegExp(escRx(search), 'i');
+    q.$or = [{ referenceNumber: rx }, { description: rx }];
+  }
+  const cap = Math.min(Math.max(parseInt(limit, 10) || 200, 1), 1000);
+
+  const [rows, sums] = await Promise.all([
+    CashMove.find(q).sort(byNewest).limit(cap).populate('performedBy', 'fullName').lean(),
+    CashMove.aggregate([{ $match: q }, { $group: { _id: '$direction', total: { $sum: '$amount' } } }]),
+  ]);
+  const sum = (dir) => toDecimal((sums.find((s) => s._id === dir) || {}).total || 0).toDecimalPlaces(2).toNumber();
+
+  // Opening and closing are about the whole cashbox in that period, whatever type filter is on.
+  const own = { cashboxId: box._id };
+  let opening;
+  if (range.$gte) {
+    const prev = await CashMove.findOne({ ...own, date: { $lt: range.$gte } }).sort(byNewest).lean();
+    opening = prev ? prev.balanceAfter : 0;
+  } else {
+    const first = await CashMove.findOne(own).sort({ date: 1, createdAt: 1, _id: 1 }).lean();
+    opening = first ? first.balanceBefore : box.balance;
+  }
+  const lastIn = await CashMove.findOne({ ...own, ...(range.$lte ? { date: { $lte: range.$lte } } : {}) }).sort(byNewest).lean();
+  const closing = lastIn && (!range.$gte || lastIn.date >= range.$gte) ? lastIn.balanceAfter : opening;
+
+  return { box, rows, summary: { in: sum('IN'), out: sum('OUT'), openingBalance: opening, closingBalance: closing, currency: box.currency } };
+}
+
+// Transfer = one OUT and one IN movement with the same TRF number. A cancelled one has REVERSAL movements with that number.
+async function transferView(number) {
+  const moves = await CashMove.find({ category: 'CASHBOX_TRANSFER', referenceNumber: number }).lean();
+  const out = moves.find((m) => m.direction === 'OUT');
+  const inn = moves.find((m) => m.direction === 'IN');
+  if (!out || !inn) return null;
+  const cancelled = await CashMove.findOne({ category: 'REVERSAL', referenceType: 'TRANSFER', referenceNumber: number }).sort({ date: -1 }).lean();
+  const boxes = await Cashbox.find({ _id: { $in: [out.cashboxId, inn.cashboxId] } }).lean();
+  const name = (id) => (boxes.find((b) => String(b._id) === String(id)) || {}).name || '';
+  return {
+    number,
+    date: out.date,
+    currency: out.currency,
+    amount: out.amount,
+    from: { cashboxId: String(out.cashboxId), cashbox: name(out.cashboxId), movementId: String(out._id) },
+    to: { cashboxId: String(inn.cashboxId), cashbox: name(inn.cashboxId), movementId: String(inn._id) },
+    description: out.description || '',
+    status: cancelled ? 'CANCELLED' : 'POSTED',
+    cancelledAt: cancelled ? cancelled.date : null,
+    cancelReason: cancelled ? (cancelled.description || '') : '',
+  };
+}
+
+async function listTransfers({ from = null, to = null, status = null, limit = 100 } = {}) {
+  const q = { category: 'CASHBOX_TRANSFER', direction: 'OUT' };
+  const range = {};
+  if (from && !isNaN(new Date(from))) range.$gte = new Date(from);
+  if (to && !isNaN(new Date(to))) range.$lte = new Date(to);
+  if (Object.keys(range).length) q.date = range;
+  const outs = await CashMove.find(q).sort(byNewest).limit(Math.min(Math.max(parseInt(limit, 10) || 100, 1), 500)).lean();
+  const numbers = outs.map((m) => m.referenceNumber);
+  const reversed = new Set((await CashMove.find({ category: 'REVERSAL', referenceType: 'TRANSFER', referenceNumber: { $in: numbers } }).lean()).map((m) => m.referenceNumber));
+  const ids = new Set(); outs.forEach((m) => { ids.add(String(m.cashboxId)); ids.add(String(m.referenceId)); });
+  const boxes = await Cashbox.find({ _id: { $in: [...ids] } }).lean();
+  const name = (id) => (boxes.find((b) => String(b._id) === String(id)) || {}).name || '';
+  let data = outs.map((m) => ({
+    number: m.referenceNumber, date: m.date, currency: m.currency, amount: m.amount,
+    from: { cashboxId: String(m.cashboxId), cashbox: name(m.cashboxId) },
+    to: { cashboxId: String(m.referenceId), cashbox: name(m.referenceId) },
+    status: reversed.has(m.referenceNumber) ? 'CANCELLED' : 'POSTED',
+  }));
+  const st = String(status || '').toUpperCase();
+  if (st === 'POSTED' || st === 'CANCELLED') data = data.filter((t) => t.status === st);
+  return data;
+}
+
+/**
+ * Cancels a cashbox transfer: the money goes back from the receiving cashbox to the sending one.
+ * Refused when the receiving cashbox no longer holds the amount (the normal "never below zero" rule).
+ */
+async function cancelCashboxTransfer({ number, reason = '', performedBy = null, date = new Date() }) {
+  return runInTransaction(async (session) => {
+    const moves = await CashMove.find({ category: 'CASHBOX_TRANSFER', referenceNumber: number }).session(session);
+    const out = moves.find((m) => m.direction === 'OUT');
+    const inn = moves.find((m) => m.direction === 'IN');
+    if (!out || !inn) throw httpErr(404, 'Transfer not found.');
+    const done = await CashMove.exists({ category: 'REVERSAL', referenceType: 'TRANSFER', referenceNumber: number }).session(session);
+    if (done) throw httpErr(400, `Transfer ${number} is already cancelled.`);
+    const note = String(reason || '').trim() || `Cancelled transfer ${number}`;
+
+    // Receiving cashbox pays it back first: this is the step that can fail on a low balance.
+    const back = await recordCashMovement({
+      cashboxId: inn.cashboxId, direction: 'OUT', amount: inn.amount, currency: inn.currency,
+      category: 'REVERSAL', referenceType: 'TRANSFER', referenceId: out.cashboxId, referenceNumber: number,
+      description: note, reason: note, performedBy, date,
+    }, session);
+    const returned = await recordCashMovement({
+      cashboxId: out.cashboxId, direction: 'IN', amount: out.amount, currency: out.currency,
+      category: 'REVERSAL', referenceType: 'TRANSFER', referenceId: inn.cashboxId, referenceNumber: number,
+      description: note, reason: note, performedBy, date,
+    }, session);
+
+    await logAudit({
+      entityType: 'CashboxTransfer', entityId: null, entityNumber: number, action: 'CANCEL', reason: note,
+      before: { status: 'POSTED' }, after: { status: 'CANCELLED', amount: out.amount, currency: out.currency },
+      performedBy, timestamp: date,
+    }, session);
+    return { number, back, returned };
+  });
+}
+
 module.exports = {
+  getCashboxMovements,
+  transferView,
+  listTransfers,
+  cancelCashboxTransfer,
   recordCashMovement,
   transferBetweenCashboxes,
   reverseCashMovement,

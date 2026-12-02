@@ -12,6 +12,10 @@ router.use(authMiddleware);
 router.get('/', ctrl.list);
 router.post('/', authorizeRoles(...MANAGE_ROLES), ctrl.create);
 router.post('/transfer', authorizeRoles(...MONEY_ROLES), ctrl.transfer);
+// transfers list, detail and cancel (before '/:id')
+router.get('/transfers', authorizeRoles(...LEDGER_ROLES), ctrl.transfers);
+router.get('/transfers/:number', authorizeRoles(...LEDGER_ROLES), ctrl.transferOne);
+router.post('/transfers/:number/cancel', authorizeRoles(...MANAGE_ROLES), ctrl.cancelTransfer);
 // must come before '/:id'
 router.get('/movements/:moveId', authorizeRoles(...LEDGER_ROLES), ctrl.movementDetail);
 router.get('/:id', ctrl.getOne);

@@ -2,7 +2,7 @@ const mongoose = require('mongoose');
 const Cashbox = require('./cashbox');
 const CashMove = require('./cashMove');
 const User = require('../users/user');
-const { recordCashMovement, transferBetweenCashboxes } = require('./treasury.service');
+const { recordCashMovement, transferBetweenCashboxes, getCashboxMovements, transferView, listTransfers, cancelCashboxTransfer } = require('./treasury.service');
 const { runInTransaction } = require('../../shared/utils/transaction');
 const { toDecimal, addMoney } = require('../../shared/utils/money');
 const { normalizeCurrency } = require('../../shared/utils/guards');
@@ -157,37 +157,18 @@ async function setStatus(req, res, next) {
 }
 
 // GET /api/cashboxes/:id/movements?from=&to=&direction=in|out&category=&search=&limit=
+// summary has in, out, openingBalance and closingBalance for the period (one currency, the cashbox's).
 async function movements(req, res, next) {
   try {
     if (!validId(req.params.id)) return fail(res, 400, 'Invalid cashbox id.');
-    const box = await Cashbox.findById(req.params.id).lean();
-    if (!box) return fail(res, 404, 'Cashbox not found.');
-    const { from, to, direction, category, search } = req.query;
-    const q = { cashboxId: box._id };
-    const d = String(direction || '').toUpperCase();
-    if (['IN', 'OUT'].includes(d)) q.direction = d;
-    if (category) q.category = String(category).toUpperCase();
-    if (from || to) {
-      q.date = {};
-      if (from && !isNaN(new Date(from))) q.date.$gte = new Date(from);
-      if (to && !isNaN(new Date(to))) q.date.$lte = new Date(to);
-    }
-    if (search) {
-      const rx = new RegExp(esc(search), 'i');
-      q.$or = [{ referenceNumber: rx }, { description: rx }];
-    }
-    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 200, 1), 1000);
-    const [rows, sums] = await Promise.all([
-      CashMove.find(q).sort({ date: -1, createdAt: -1 }).limit(limit).populate('performedBy', 'fullName').lean(),
-      CashMove.aggregate([{ $match: q }, { $group: { _id: '$direction', total: { $sum: '$amount' } } }]),
-    ]);
-    const sum = (dir) => num((sums.find((s) => s._id === dir) || {}).total || 0);
+    const { from, to, direction, category, search, limit } = req.query;
+    const out = await getCashboxMovements({ cashboxId: req.params.id, from, to, direction, category, search, limit });
     res.json({
       success: true,
-      total: rows.length,
-      cashbox: boxDto(box),
-      summary: { in: sum('IN'), out: sum('OUT'), currency: box.currency },
-      data: rows.map((m) => moveDto(m)),
+      total: out.rows.length,
+      cashbox: boxDto(out.box),
+      summary: out.summary,
+      data: out.rows.map((m) => moveDto(m)),
     });
   } catch (e) { next(e); }
 }
@@ -242,4 +223,29 @@ async function transfer(req, res, next) {
   } catch (e) { next(e); }
 }
 
-module.exports = { list, getOne, create, update, setStatus, movements, movementDetail, transfer };
+// GET /api/cashboxes/transfers?from=&to=&status=posted|cancelled&limit=   (the "Recent transfers" panel)
+async function transfers(req, res, next) {
+  try {
+    const data = await listTransfers({ from: req.query.from, to: req.query.to, status: req.query.status, limit: req.query.limit });
+    res.json({ success: true, total: data.length, data });
+  } catch (e) { next(e); }
+}
+
+// GET /api/cashboxes/transfers/:number
+async function transferOne(req, res, next) {
+  try {
+    const t = await transferView(String(req.params.number));
+    if (!t) return fail(res, 404, 'Transfer not found.');
+    res.json({ success: true, data: t });
+  } catch (e) { next(e); }
+}
+
+// POST /api/cashboxes/transfers/:number/cancel  body: { reason? }
+async function cancelTransfer(req, res, next) {
+  try {
+    await cancelCashboxTransfer({ number: String(req.params.number), reason: (req.body || {}).reason || '', performedBy: req.user._id });
+    res.json({ success: true, data: await transferView(String(req.params.number)) });
+  } catch (e) { next(e); }
+}
+
+module.exports = { list, getOne, create, update, setStatus, movements, movementDetail, transfer, transfers, transferOne, cancelTransfer };
