@@ -37,7 +37,7 @@ async function sendExport(req, res, buildSpec) {
   }
   const buf = await renderPdf(full, lang);
   res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', `attachment; filename="${file}.pdf"`);
+  res.setHeader('Content-Disposition', `${req.query.inline === '1' ? 'inline' : 'attachment'}; filename="${file}.pdf"`);
   res.setHeader('Content-Language', lang);
   return res.send(buf);
 }
