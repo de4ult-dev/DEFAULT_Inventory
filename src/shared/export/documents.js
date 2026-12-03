@@ -446,12 +446,23 @@ const partyBalancesReport = reportHandler(() => require('../../modules/reports/r
 
 const inventoryValuationReport = reportHandler(() => require('../../modules/reports/reports.controller').inventoryValuation, (b, L) => ({
   fileName: 'InventoryValuation', title: L('inventoryValuationReport'), number: '',
-  meta: [[L('date'), day(new Date())], [L('productCount'), String(b.data.productsCount || 0)]],
-  tables: [],
+  meta: [[L('date'), day(new Date())], [L('productCount'), String(b.productsCount || b.data.productsCount || 0)]],
+  tables: [{
+    columns: [
+      { key: 'product', label: L('product'), weight: 5 }, { key: 'sku', label: L('sku'), weight: 3 },
+      { key: 'wh', label: L('warehouse'), weight: 3 }, { key: 'qty', label: L('qty'), weight: 2, align: 'end' },
+      { key: 'cost', label: L('unitPrice'), weight: 2, align: 'end' },
+      { key: 'value', label: L('stockValue'), weight: 3, align: 'end', kind: 'money' },
+    ],
+    rows: (b.rows || []).map((r) => ({
+      product: r.name, sku: r.sku, wh: r.warehouseName || '', qty: r.quantity,
+      cost: r.unitCost, value: money(r.value, r.currency),
+    })),
+  }],
   totals: [
     { label: `${L('stockValue')} (${L('available')})`, ...b.data.available },
     { label: `${L('stockValue')} (${L('damaged')})`, ...b.data.damaged },
-    { label: L('stockValue'), bold: true, ...b.data.total },
+    { label: L('stockValue'), bold: true, ...(b.totals || b.data.total) },
   ],
 }));
 

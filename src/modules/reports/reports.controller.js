@@ -10,6 +10,10 @@ const { toDto: expenseDto } = require('../expenses/expenses.controller');
 const { toDto: collectionDto } = require('../collections/collections.controller');
 const { getExpensesReport, getCollectionsReport } = require('./reports.service');
 const CashMove = require('../treasury/cashMove');
+const Product = require('../inventory/product');
+const WarehouseStock = require('../warehouses/warehouseStock');
+const Warehouse = require('../warehouses/warehouse');
+const { loadLowStock } = require('../settings/settings.service');
 const Cashbox = require('../treasury/cashbox');
 const { getInventoryValuation } = require('../inventory/inventory.service');
 const { toDecimal } = require('../../shared/utils/money');
@@ -161,11 +165,26 @@ async function partyBalances(req, res, next) {
   } catch (e) { next(e); }
 }
 
-// GET /api/reports/inventory-valuation?includeInactive=true
+// GET /api/reports/inventory-valuation?includeInactive=true&warehouseId=&category=&currency=&stockStatus=
+// The report page: one row per product per warehouse, with the value at cost, plus the cards above the table.
 async function inventoryValuation(req, res, next) {
   try {
+    const { warehouseId, category, currency, stockStatus } = req.query;
+    if (warehouseId && !validId(warehouseId)) return fail(res, 400, 'Invalid warehouseId.');
     const out = await getInventoryValuation({ includeInactive: String(req.query.includeInactive || '') === 'true' });
-    res.json({ success: true, data: out });
+    const rows = await inventoryRows({ warehouseId, category, currency, stockStatus });
+    const tot = { usd: 0, kz: 0 };
+    for (const r of rows) { if (r.currency === 'Kz') tot.kz += r.value; else tot.usd += r.value; }
+    const min = await loadLowStock();
+    const belowMinimum = rows.filter((r) => r.quantity > 0 && r.quantity <= r.minStock).length;
+    res.json({
+      success: true,
+      data: out,
+      productsCount: new Set(rows.map((r) => r.productId)).size,
+      belowMinimum,
+      totals: { usd: n2(tot.usd), kz: n2(tot.kz) },
+      rows,
+    });
   } catch (e) { next(e); }
 }
 
@@ -207,11 +226,61 @@ async function debtsAging(req, res, next) {
   } catch (e) { next(e); }
 }
 
+// One row per product per warehouse that holds it. The main warehouse keeps no row of its own: it holds what the
+// others do not. Value is quantity times the product's cost, in the product's own currency.
+async function inventoryRows({ warehouseId = null, category = null, currency = null, stockStatus = null } = {}) {
+  const q = {};
+  if (category && category !== 'All') q.category = category;
+  if (currency && currency !== 'All') q.currency = currency;
+  if (stockStatus === 'out') q['stock.available'] = { $lte: 0 };
+  else if (stockStatus === 'low') q.$expr = { $lte: [{ $ifNull: ['$stock.available', 0] }, { $ifNull: ['$minStock', 0] }] };
+  else if (stockStatus === 'in') q['stock.available'] = { $gt: 0 };
+  const products = await Product.find(q).select('name sku cost currency stock minStock category').lean();
+  const ids = products.map((p) => p._id);
+  const [rows, whs, globalMin] = await Promise.all([
+    WarehouseStock.find({ productId: { $in: ids } }).lean(),
+    Warehouse.find({}).select('name isDefault').lean(),
+    loadLowStock(),
+  ]);
+  const main = whs.find((w) => w.isDefault);
+  const byProduct = new Map();
+  for (const r of rows) {
+    const k = String(r.productId);
+    if (!byProduct.has(k)) byProduct.set(k, []);
+    byProduct.get(k).push(r);
+  }
+  const out = [];
+  for (const p of products) {
+    const others = byProduct.get(String(p._id)) || [];
+    const othersAvail = others.reduce((s, r) => s + (r.available || 0), 0);
+    const lines = [];
+    for (const r of others) {
+      if (!r.available) continue;
+      lines.push({ warehouseId: String(r.warehouseId), name: (whs.find((w) => String(w._id) === String(r.warehouseId)) || {}).name || '', quantity: r.available });
+    }
+    if (main) {
+      const rest = Math.round(((p.stock?.available || 0) - othersAvail) * 1000000) / 1000000;
+      if (rest > 0) lines.push({ warehouseId: String(main._id), name: main.name, quantity: rest });
+    }
+    for (const l of lines) {
+      if (warehouseId && l.warehouseId !== String(warehouseId)) continue;
+      out.push({
+        productId: String(p._id), name: p.name, sku: p.sku, category: p.category || '',
+        warehouseId: l.warehouseId, warehouseName: l.name,
+        quantity: l.quantity, unitCost: p.cost || 0, currency: p.currency,
+        value: n2(l.quantity * (p.cost || 0)),
+        minStock: p.minStock === null || p.minStock === undefined ? globalMin : p.minStock,
+      });
+    }
+  }
+  return out;
+}
+
 // GET /api/reports  (the eight cards of the Reports screen, each with what it can do)
 // "open" is the report endpoint itself; pdf and excel are the same data printed. Statement cards need a party id
 // and can also be shared as a public link, which the others cannot.
 const CATALOG = [
-  { key: 'inventory-at-cost', title: 'Total inventory at cost', titleAr: 'إجمالي المخزون بسعر التكلفة', path: '/api/reports/inventory-valuation', params: [], formats: ['open', 'pdf', 'excel'], share: false, exportPath: '/api/reports/inventory-valuation/export' },
+  { key: 'inventory-at-cost', title: 'Total inventory at cost', titleAr: 'إجمالي المخزون بسعر التكلفة', path: '/api/reports/inventory-valuation', params: ['warehouseId', 'category', 'currency', 'stockStatus'], formats: ['open', 'pdf', 'excel'], share: false, exportPath: '/api/reports/inventory-valuation/export' },
   { key: 'customer-debts', title: 'Customer debts', titleAr: 'مديونيات العملاء', path: '/api/reports/party-balances', params: ['party=customers'], formats: ['open', 'pdf', 'excel'], share: false, exportPath: '/api/reports/party-balances/export' },
   { key: 'supplier-debts', title: 'Supplier debts', titleAr: 'مديونيات الموردين', path: '/api/reports/party-balances', params: ['party=suppliers'], formats: ['open', 'pdf', 'excel'], share: false, exportPath: '/api/reports/party-balances/export' },
   { key: 'sales-by-period', title: 'Sales by period', titleAr: 'المبيعات حسب الفترة', path: '/api/reports/sales', params: ['from', 'to', 'customerId', 'status'], formats: ['open', 'pdf', 'excel'], share: false, exportPath: '/api/reports/sales/export' },
