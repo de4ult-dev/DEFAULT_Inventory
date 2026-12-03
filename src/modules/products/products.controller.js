@@ -42,6 +42,8 @@ function toDto(p) {
       credit: p.prices?.credit || 0,
       wholesale: p.prices?.wholesale || 0,
     },
+    // What the row's stock is worth at cost, in the product's own currency.
+    stockValue: Math.round(stock * (p.cost || 0) * 100) / 100,
     isActive: p.isActive,
     status: p.isActive ? 'Active' : 'Inactive',
     lowStock: stock <= lowStockThreshold(),
@@ -59,19 +61,35 @@ function num(v, def = 0) {
   return Number.isNaN(n) ? NaN : n;
 }
 
-// GET /api/products?category=&search=&status=active|inactive|all&lowStock=true
+// GET /api/products?category=&search=&status=active|inactive|all&lowStock=true&outOfStock=true&currency=USD|Kz&stockStatus=all|in|low|out
 async function list(req, res, next) {
   try {
-    const { category, search, status = 'all', lowStock } = req.query;
+    const { category, search, status = 'all', lowStock, outOfStock, currency, stockStatus } = req.query;
     await loadLowStock();
     const q = {};
     if (category && category !== 'All') q.category = category;
     if (status === 'active') q.isActive = true;
     if (status === 'inactive') q.isActive = false;
-    if (lowStock === 'true') q['stock.available'] = { $lte: lowStockThreshold() };
+    if (currency && currency !== 'All') q.currency = currency;
+    // The frame's stock status filter: in = anything on hand, low = at or below the minimum, out = none left.
+    // stockStatus wins over the older lowStock/outOfStock flags when both are sent.
+    let wanted = String(stockStatus || '').toLowerCase();
+    if (!wanted || wanted === 'all') {
+      if (outOfStock === 'true') wanted = 'out';
+      else if (lowStock === 'true') wanted = 'low';
+    }
+    if (wanted === 'out') {
+      q.$or = [{ 'stock.available': { $lte: 0 } }, { 'stock.available': { $exists: false } }];
+    } else if (wanted === 'low') {
+      q['stock.available'] = { $gt: 0, $lte: lowStockThreshold() };
+    } else if (wanted === 'in') {
+      q['stock.available'] = { $gt: 0 };
+    }
     if (search) {
       const rx = new RegExp(esc(search), 'i');
-      q.$or = [{ name: rx }, { nameAr: rx }, { sku: rx }, { barcode: rx }, { category: rx }];
+      const searchOr = [{ name: rx }, { nameAr: rx }, { sku: rx }, { barcode: rx }, { category: rx }];
+      if (q.$or) q.$and = [{ $or: q.$or }, { $or: searchOr }];
+      else q.$or = searchOr;
     }
     const rows = await Product.find(q).sort({ name: 1 }).lean();
     res.json({ success: true, total: rows.length, data: rows.map(toDto) });
