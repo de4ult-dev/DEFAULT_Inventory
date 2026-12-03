@@ -39,10 +39,16 @@ describe('collections: create', () => {
     assert.equal((await col(sales, base({ applyMode: 'SPECIFIC_INVOICES' }))).status, 400);
     assert.equal((await col(sales, base({ customerId: '64b000000000000000000000' }))).status, 404);
   });
-  it('no rate and no currency override', async () => {
-    for (const extra of [{ exchangeRate: 900 }, { currency: 'Kz' }, { paymentCurrency: 'Kz' }, { debtCurrency: 'Kz' }]) {
+  it('the cashbox decides the currency; a rate is only for settling in the other currency', async () => {
+    for (const extra of [{ currency: 'Kz' }, { paymentCurrency: 'Kz' }]) {
       assert.equal((await col(sales, base(extra))).status, 400);
     }
+    // Same currency as the debt: a rate is refused, because there is nothing to convert.
+    assert.equal((await col(sales, base({ exchangeRate: 900 }))).status, 400);
+    // Settling in another currency without a rate is refused: no silent rate.
+    assert.equal((await col(sales, base({ debtCurrency: 'Kz' }))).status, 400);
+    assert.equal((await col(sales, base({ debtCurrency: 'EUR' }))).status, 400);
+    assert.equal((await col(sales, base({ debtCurrency: 'Kz', exchangeRate: 0 }))).status, 400);
     assert.equal(await box(boxUsd), 0);
   });
   it('a collection on the customer balance', async () => {

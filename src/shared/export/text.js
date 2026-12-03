@@ -51,6 +51,41 @@ function visual(text, baseRtl) {
 // Fonts are registered by the pdf module under these names.
 const fontFor = (run, bold) => (run.rtl ? (bold ? 'ArB' : 'Ar') : bold ? 'LatinB' : 'Latin');
 
+// The Arabic font has no glyph for some punctuation, "(" and ")" and "/" among them, and pdfkit draws a missing
+// glyph as an empty box. A piece the Arabic font cannot draw is set in the Latin font instead, so an Arabic label
+// with brackets or a slash prints cleanly. Coverage is asked of the font itself, once per piece.
+const coverage = new Map();
+function arCovers(doc, word, bold) {
+  const name = bold ? 'ArB' : 'Ar';
+  const key = `${name}\u0000${word}`;
+  if (coverage.has(key)) return coverage.get(key);
+  const prev = doc._font;
+  doc.font(name);
+  const f = doc._font && doc._font.font;
+  const ok = !(f && typeof f.hasGlyphForCodePoint === 'function')
+    ? true
+    : Array.from(word).every((c) => f.hasGlyphForCodePoint(c.codePointAt(0)));
+  if (prev) doc._font = prev;
+  coverage.set(key, ok);
+  return ok;
+}
+
+// One right-to-left word as pieces in visual order. An Arabic word is one piece; a word mixing Arabic letters
+// with punctuation the Arabic font lacks is cut into an Arabic piece and a Latin piece, so the letters keep their
+// font and the punctuation is drawn by a font that has it.
+function rtlPieces(doc, word, bold) {
+  const arFont = fontFor({ rtl: true }, bold);
+  if (arCovers(doc, word, bold)) return [{ text: word, font: arFont }];
+  const out = [];
+  for (const c of Array.from(word)) {
+    const font = isAr(c) ? arFont : bold ? 'LatinB' : 'Latin';
+    const last = out[out.length - 1];
+    if (last && last.font === font) last.text += c;
+    else out.push({ text: c, font });
+  }
+  return out.reverse();
+}
+
 // Arabic words are drawn one at a time with a space gap measured from the Latin font. In pdfkit the space glyph
 // inside an Arabic run came out with no width, which glued words together.
 const gapOf = (doc, size) => doc.font('Latin').fontSize(size).widthOfString(' ');
@@ -66,7 +101,11 @@ function atoms(doc, text, size, bold, baseRtl) {
     const words = r.text.split(/\s+/).filter(Boolean).reverse(); // visual order inside a right-to-left run
     // right-to-left: a space at the logical end sits on the visual left, one at the start on the visual right
     if (trail) out.push({ text: '', font, gap: 1 });
-    words.forEach((w, i) => out.push({ text: w, font, gap: i < words.length - 1 ? 1 : 0 }));
+    words.forEach((w, i) => {
+      const gap = i < words.length - 1 ? 1 : 0;
+      const pieces = rtlPieces(doc, w, bold);
+      pieces.forEach((pc, j) => out.push({ text: pc.text, font: pc.font, gap: j === pieces.length - 1 ? gap : 0 }));
+    });
     if (lead) out.push({ text: '', font, gap: 1 });
   }
   return out;

@@ -48,8 +48,7 @@ describe('customer opening debt in collections', () => {
     assert.equal(b.balanceKz, 30000);
     assert.equal(b.balanceUsd, 60);
   });
-  it('no conversion: a rate or a different debt currency is refused', async () => {
-    assert.equal((await col({ cashboxId: String(boxKz._id), amount: 10, debtCurrency: 'USD' })).status, 400);
+  it('a rate with no conversion to do is refused', async () => {
     assert.equal((await col({ cashboxId: String(boxUsd._id), amount: 10, exchangeRate: 900 })).status, 400);
     const b = await bal();
     assert.equal(b.balanceUsd, 60);
@@ -85,5 +84,49 @@ describe('customer opening debt in collections', () => {
     const b = await bal();
     assert.equal(b.balanceUsd, 30); // 100 opening minus the 70 collection that is still posted
     assert.equal(b.balanceKz, 50000);
+  });
+});
+
+describe('a collection paid in one currency and settled in the other', () => {
+  let xc, kzBox, usdBox;
+  before(async () => {
+    xc = await seed.customer(admin, { type: 'CREDIT' });
+    kzBox = await Cashbox.create({ name: 'XC Kz box', currency: 'Kz', balance: 0 });
+    usdBox = await Cashbox.create({ name: 'XC USD box', currency: 'USD', balance: 0 });
+    const r = await api(acc).post('/api/opening-balances').send({
+      kind: 'CUSTOMER', partyId: xc.id, currency: 'USD', amount: 60, direction: 'DEBIT', date: '2026-01-01' });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+  });
+  it('Kz paid into the Kz cashbox settles USD debt at the rate the user enters, and both amounts are stored', async () => {
+    const r = await api(acc).post('/api/collections').send({
+      customerId: xc.id, cashboxId: String(kzBox._id), amount: 13000, debtCurrency: 'USD', exchangeRate: 1300 });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    const c = r.body.data;
+    assert.equal(c.amount, 13000);
+    assert.equal(c.currency, 'Kz');
+    assert.equal(c.debtCurrency, 'USD');
+    assert.equal(c.rate, 1300);
+    assert.equal(c.appliedAmount, 10, 'Kz 13,000 at 1,300 per USD settles USD 10');
+    assert.equal(c.appliedCurrency, 'USD');
+    assert.equal(c.cashboxCurrency, 'Kz');
+    // The money sits in the Kz cashbox in Kz; the USD cashbox never sees it.
+    assert.equal(await box(kzBox), 13000);
+    assert.equal(await box(usdBox), 0);
+    // The USD debt falls by the applied amount; there is no Kz debt to touch.
+    const b = await seed.getCustomer(admin, xc.id);
+    assert.equal(b.balanceUsd, 50);
+    assert.equal(b.balanceKz, 0);
+    // The receipt and the list carry the rate and both amounts.
+    const got = (await api(admin).get(`/api/collections/${c.id}`)).body.data;
+    assert.equal(got.rate, 1300);
+    assert.equal(got.appliedAmount, 10);
+    assert.equal(got.appliedCurrency, 'USD');
+    const list = (await api(admin).get('/api/collections')).body.data.find((x) => x.id === c.id);
+    assert.equal(list.rate, 1300);
+    assert.equal(list.appliedAmount, 10);
+    // Cancelling puts the USD debt back and takes the Kz out of the Kz cashbox.
+    assert.equal((await api(mgr).post(`/api/collections/${c.id}/cancel`).send({ reason: 'typo' })).status, 200);
+    assert.equal((await seed.getCustomer(admin, xc.id)).balanceUsd, 60);
+    assert.equal(await box(kzBox), 0);
   });
 });

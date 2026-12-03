@@ -13,7 +13,7 @@ const L = {
 purchaseReturn: 'Purchase return', sourceDocument: 'Source document', auditLog: 'Audit log', party: 'Party', user: 'User',
     productList: 'Products list', barcode: 'Barcode', price: 'Price', stock: 'Stock', stockValue: 'Stock value', all: 'All', active: 'Active', inactive: 'Inactive', productCount: 'Products', lowStockOnly: 'Low stock', yes: 'Yes',
 amountInWords: 'Amount in words', signature: 'Signature',
-invoices: 'Invoices', reason: 'Reason', refunded: 'Refunded', credited: 'Credited to customer', containerNumber: 'Container no.', departure: 'Departure', arrival: 'Arrival', received: 'Received', receipts: 'Receipts', goods: 'Goods', available: 'Available', damaged: 'Damaged', backToStock: 'Back to stock', condition: 'Condition', value: 'Value',
+invoices: 'Invoices', reason: 'Reason', refunded: 'Refunded', credited: 'Credited to customer', rate: 'Rate (Kz per USD)', applied: 'Applied to debt', containerNumber: 'Container no.', departure: 'Departure', arrival: 'Arrival', received: 'Received', receipts: 'Receipts', goods: 'Goods', available: 'Available', damaged: 'Damaged', backToStock: 'Back to stock', condition: 'Condition', value: 'Value',
   },
   ar: {
     invoice: 'فاتورة', returnInvoice: 'مرتجع', collection: 'إيصال تحصيل', supplierPayment: 'دفعة مورد',
@@ -28,7 +28,7 @@ invoices: 'Invoices', reason: 'Reason', refunded: 'Refunded', credited: 'Credite
     purchaseReturn: 'مرتجع مشتريات', sourceDocument: 'المستند المصدر', auditLog: 'سجل التدقيق', party: 'الطرف', user: 'المستخدم',
     productList: 'قائمة المنتجات', barcode: 'الباركود', price: 'السعر', stock: 'المخزون', stockValue: 'قيمة المخزون', all: 'الكل', active: 'مفعّل', inactive: 'موقوف', productCount: 'عدد المنتجات', lowStockOnly: 'تحت الحد', yes: 'نعم',
 amountInWords: 'المبلغ كتابةً', signature: 'التوقيع',
-invoices: 'الفواتير', reason: 'السبب', refunded: 'المسترد', credited: 'رصيد للعميل', containerNumber: 'رقم الحاوية', departure: 'المغادرة', arrival: 'الوصول', received: 'المستلم', receipts: 'الاستلامات', goods: 'البضاعة', available: 'المتاح', damaged: 'التالف', backToStock: 'إرجاع للمخزن', condition: 'الحالة', value: 'القيمة',
+invoices: 'الفواتير', reason: 'السبب', refunded: 'المسترد', credited: 'رصيد للعميل', rate: 'السعر (كوانزا لكل دولار)', applied: 'المطبق على الدين', containerNumber: 'رقم الحاوية', departure: 'المغادرة', arrival: 'الوصول', received: 'المستلم', receipts: 'الاستلامات', goods: 'البضاعة', available: 'المتاح', damaged: 'التالف', backToStock: 'إرجاع للمخزن', condition: 'الحالة', value: 'القيمة',
   },
 };
 // Status words shown on documents.

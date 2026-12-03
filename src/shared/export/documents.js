@@ -91,15 +91,20 @@ const purchaseReturn = make('purchase-returns', () => require('../../modules/pur
 
 const collection = make('collections', () => require('../../modules/collections/collections.controller').getOne, (d, L) => ({
   fileName: 'Collection', title: L('collection'), number: d.number, status: d.status,
-  meta: [[L('customer'), d.customer || ''], [L('date'), d.date], [L('amount'), `${num(d.amount)} ${d.currency}`]],
-  tables: [{
+  meta: [
+    [L('customer'), d.customer || ''], [L('date'), d.date], [L('amount'), `${num(d.amount)} ${d.currency}`],
+    // Paid in one currency and settled in the other: the rate and both amounts are on the receipt.
+    ...((d.debtCurrency && d.debtCurrency !== d.currency) ? [[L('rate'), num(d.rate)], [L('applied'), `${num(d.appliedAmount)} ${d.debtCurrency}`]] : []),
+  ],
+  // A collection against the customer balance has no invoices to list, so the receipt leaves the table out.
+  tables: (d.allocations || []).length ? [{
     heading: L('invoices'),
     columns: [
       { key: 'invoice', label: L('invoice'), weight: 3 },
       { key: 'amount', label: L('amount'), weight: 2, align: 'end', kind: 'money' },
     ],
     rows: (d.allocations || []).map((a) => ({ invoice: a.invoiceNumber || '', amount: money(a.amount, a.currency) })),
-  }],
+  }] : [],
   totals: [{ label: L('amount'), bold: true, ...money(d.amount, d.currency) }],
   notes: d.notes,
 }));

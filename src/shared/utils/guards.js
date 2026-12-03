@@ -35,8 +35,9 @@ function assertSameCurrency(leftCurrency, rightCurrency, context = 'operation') 
   }
 }
 
-// Invoices, returns and collections never convert between USD and Kz.
-// (Only container arrival costs may use a recorded manual rate.)
+// Invoices and returns never convert between USD and Kz: each document is in one currency.
+// A collection may be paid in one currency and settle debt in the other, but only at a rate the user enters,
+// which is stored on the receipt with both amounts. Container arrival costs use a recorded manual rate too.
 function assertNoConversion(fromCurrency, toCurrency, context = 'operation') {
   const from = assertValidCurrency(fromCurrency, 'source currency');
   const to = assertValidCurrency(toCurrency, 'target currency');

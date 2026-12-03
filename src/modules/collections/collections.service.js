@@ -7,7 +7,7 @@ const Payment = require('../invoices/payment');
 const { recordCashMovement } = require('../treasury/treasury.service');
 const { runInTransaction } = require('../../shared/utils/transaction');
 const { addMoney, subMoney, toDecimal } = require('../../shared/utils/money');
-const { assertValidCurrency, assertNoConversion } = require('../../shared/utils/guards');
+const { assertValidCurrency } = require('../../shared/utils/guards');
 const { getNextSequence } = require('../../shared/services/sequence.service');
 const { logAudit } = require('../../shared/services/audit.service');
 
@@ -154,7 +154,13 @@ async function createCollection({
         const debtCurrency = normalizeCurrency(rawDebtCurrency || paymentCurrency);
         assertValidCurrency(debtCurrency, 'debt currency');
 
-        assertNoConversion(paymentCurrency, debtCurrency, 'a collection');
+        // Paid in one currency and settled in the other: the user enters the rate and it is stored on the
+        // receipt with both amounts, so nothing is converted behind their back. Same currency: no rate at all.
+        if (paymentCurrency === debtCurrency && exchangeRate !== null && exchangeRate !== undefined && Number(exchangeRate) !== 1) {
+            const err = new Error('exchangeRate must be empty when the payment settles debt in the same currency.');
+            err.statusCode = 400;
+            throw err;
+        }
 
         const { convertedAmount: settledAmount, rateUsed } = convertWithManualRate(
             amtDec,

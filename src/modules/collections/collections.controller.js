@@ -7,6 +7,7 @@ const validId = (id) => mongoose.Types.ObjectId.isValid(id);
 const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const day = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '');
 const STATUS = { POSTED: 'Posted', CANCELLED: 'Cancelled' };
+const normalizeCurrency = (c) => (String(c).trim().toUpperCase() === 'KZ' ? 'Kz' : String(c).trim().toUpperCase() === 'USD' ? 'USD' : String(c).trim());
 
 // A collection is in ONE currency (no conversion): amount + currency, not usd/kz pairs.
 function toDto(c) {
@@ -18,6 +19,14 @@ function toDto(c) {
     cashboxId: String(c.cashboxId),
     amount: c.originalAmount,
     currency: c.paymentCurrency,
+    // What the customer paid, the rate the user entered, and what it settled: both amounts, never merged.
+    debtCurrency: c.debtCurrency,
+    cashboxCurrency: c.cashboxCurrency,
+    rate: c.debtCurrency === c.paymentCurrency ? null : c.exchangeRate,
+    exchangeRate: c.exchangeRate,
+    appliedAmount: c.settledAmount,
+    appliedCurrency: c.debtCurrency,
+    cashboxAmount: c.cashboxAmount,
     date: day(c.date),
     status: STATUS[c.status] || c.status,
     rawStatus: c.status,
@@ -64,20 +73,30 @@ async function getOne(req, res, next) {
 }
 
 // POST /api/collections
-// body: { customerId, cashboxId, amount, applyMode?: 'CUSTOMER_BALANCE'|'SPECIFIC_INVOICES',
+// body: { customerId, cashboxId, amount, debtCurrency?, exchangeRate?, applyMode?: 'CUSTOMER_BALANCE'|'SPECIFIC_INVOICES',
 //         allocations?: [{ invoiceId, amount }], notes?, date? }
-// The money must be in the cashbox currency and settles debt in that same currency.
-// No exchange rate and no currency override are accepted.
+// The money goes into the cashbox of its own currency. When the debt is in the other currency the user enters
+// the rate (Kz per USD); the rate and both amounts are stored on the receipt. Nothing is converted silently.
 async function create(req, res, next) {
   try {
     const b = req.body || {};
     if (!validId(b.customerId)) return fail(res, 400, 'A valid customerId is required.');
     if (!validId(b.cashboxId)) return fail(res, 400, 'A valid cashboxId is required.');
     if (!(Number(b.amount) > 0)) return fail(res, 400, 'Amount must be greater than zero.');
-    for (const f of ['exchangeRate', 'currency', 'paymentCurrency', 'debtCurrency']) {
+    for (const f of ['currency', 'paymentCurrency']) {
       if (b[f] !== undefined && b[f] !== null) {
-        return fail(res, 400, `"${f}" is not accepted on collections: the cashbox currency is used and no conversion is allowed.`);
+        return fail(res, 400, `"${f}" is not accepted on collections: the cashbox decides the currency the customer pays in.`);
       }
+    }
+    const debtCurrency = b.debtCurrency === undefined || b.debtCurrency === null
+      ? null
+      : normalizeCurrency(b.debtCurrency);
+    if (debtCurrency !== null && !['USD', 'Kz'].includes(debtCurrency)) {
+      return fail(res, 400, 'debtCurrency must be USD or Kz.');
+    }
+    const hasRate = b.exchangeRate !== undefined && b.exchangeRate !== null && b.exchangeRate !== '';
+    if (hasRate && !(Number.isFinite(Number(b.exchangeRate)) && Number(b.exchangeRate) > 0)) {
+      return fail(res, 400, 'exchangeRate must be a number greater than zero (Kz per USD).');
     }
     const mode = String(b.applyMode || 'CUSTOMER_BALANCE').toUpperCase();
     if (!['CUSTOMER_BALANCE', 'SPECIFIC_INVOICES'].includes(mode)) return fail(res, 400, 'Invalid applyMode.');
@@ -93,6 +112,8 @@ async function create(req, res, next) {
       customerId: b.customerId,
       cashboxId: b.cashboxId,
       amount: b.amount,
+      debtCurrency,
+      exchangeRate: hasRate ? Number(b.exchangeRate) : null,
       applyMode: mode,
       allocations: mode === 'SPECIFIC_INVOICES' ? allocations.map((a) => ({ invoiceId: a.invoiceId, amount: a.amount })) : [],
       notes: b.notes || '',
