@@ -65,7 +65,11 @@ describe('notification alerts (refresh)', () => {
     const c2 = await seed.customer(admin, {});
     const r = await api(sales).post('/api/invoices').send({ customerId: c2.id, type: 'CREDIT', date: '2026-01-01', dueDate: '2026-01-10', items: [{ productId: okP.id, quantity: 1 }] });
     assert.equal(r.status, 201, JSON.stringify(r.body));
+    const before = (await mine(acc, '?type=COLLECTION_OVERDUE')).total;
     const ref = await api(acc).post('/api/notifications/refresh');
-    assert.equal(ref.body.data.created.overdue, 1, 'only the new unpaid invoice');
+    assert.equal(ref.status, 200);
+    // `created` counts one row per recipient (admin, manager, accountant). Only the new unpaid invoice raises one, not the paid one.
+    assert.equal(ref.body.data.created.overdue, 3, 'only the new unpaid invoice');
+    assert.equal((await mine(acc, '?type=COLLECTION_OVERDUE')).total, before + 1);
   });
 });
