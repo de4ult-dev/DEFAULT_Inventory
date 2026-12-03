@@ -34,6 +34,12 @@ const productSchema = new mongoose.Schema(
             trim: true,
             default: 'General',
         },
+        // The unit the product is counted in (piece, box, kg...), as typed on the product form.
+        unit: { type: String, trim: true, default: '' },
+        // The product's own minimum, used for its Low badge. Null means the global minimum from settings applies.
+        minStock: { type: Number, default: null, min: 0 },
+        // The form's Description box.
+        notes: { type: String, trim: true, default: '' },
         currency: {
             type: String,
             enum: ['USD', 'Kz'],

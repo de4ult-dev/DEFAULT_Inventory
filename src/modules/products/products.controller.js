@@ -9,6 +9,7 @@ const {
 const { loadLowStock, lowStockThreshold } = require('../settings/settings.service');
 const upload = require('../../shared/upload/files');
 const { logAudit } = require('../../shared/services/audit.service');
+const StockMove = require('../inventory/stockMove');
 
 // Product images: JPEG, PNG or WEBP, 5 MB, kept on the server disk and served only through the endpoint below.
 const IMAGE_DIR = 'products';
@@ -16,6 +17,7 @@ const IMAGE_TYPES = ['jpeg', 'png', 'webp'];
 
 function toDto(p) {
   const stock = p.stock?.available || 0;
+  const min = p.minStock === null || p.minStock === undefined ? lowStockThreshold() : p.minStock;
   return {
     id: String(p._id),
     name: p.name,
@@ -32,6 +34,9 @@ function toDto(p) {
       }
       : null,
     category: p.category || 'General',
+    unit: p.unit || '',
+    minStock: p.minStock === undefined ? null : p.minStock,
+    notes: p.notes || '',
     currency: p.currency,
     stock,
     damaged: p.stock?.damaged || 0,
@@ -46,7 +51,7 @@ function toDto(p) {
     stockValue: Math.round(stock * (p.cost || 0) * 100) / 100,
     isActive: p.isActive,
     status: p.isActive ? 'Active' : 'Inactive',
-    lowStock: stock <= lowStockThreshold(),
+    lowStock: stock <= min,
     createdAt: p.createdAt,
   };
 }
@@ -81,7 +86,13 @@ async function list(req, res, next) {
     if (wanted === 'out') {
       q.$or = [{ 'stock.available': { $lte: 0 } }, { 'stock.available': { $exists: false } }];
     } else if (wanted === 'low') {
-      q['stock.available'] = { $gt: 0, $lte: lowStockThreshold() };
+      // A product's own minimum wins; the global minimum from settings applies to the rest.
+      q.$expr = {
+        $and: [
+          { $gt: [{ $ifNull: ['$stock.available', 0] }, 0] },
+          { $lte: [{ $ifNull: ['$stock.available', 0] }, { $ifNull: ['$minStock', lowStockThreshold()] }] },
+        ],
+      };
     } else if (wanted === 'in') {
       q['stock.available'] = { $gt: 0 };
     }
@@ -99,14 +110,14 @@ async function list(req, res, next) {
 // GET /api/products/stats  (الكروت اللي فوق الجدول)
 async function stats(req, res, next) {
   try {
-    const rows = await Product.find({}).select('stock isActive').lean();
-    await loadLowStock();
+    const rows = await Product.find({}).select('stock isActive minStock').lean();
+    const globalMin = await loadLowStock();
     const val = await getInventoryValuation();
     res.json({
       success: true,
       data: {
         totalProducts: rows.length,
-        lowStock: rows.filter((p) => (p.stock?.available || 0) <= lowStockThreshold()).length,
+        lowStock: rows.filter((p) => (p.stock?.available || 0) <= (p.minStock === null || p.minStock === undefined ? globalMin : p.minStock)).length,
         outOfStock: rows.filter((p) => (p.stock?.available || 0) === 0).length,
         stockValueUsd: val.available.usd,
         stockValueKz: val.available.kz,
@@ -199,6 +210,8 @@ async function create(req, res, next) {
     if ([cost, cash, credit, wholesale, opening].some((n) => Number.isNaN(n) || n < 0)) {
       return fail(res, 400, 'Cost, prices and opening stock must be non-negative numbers.');
     }
+    const minStock = b.minStock === undefined || b.minStock === null || String(b.minStock).trim() === '' ? null : num(b.minStock);
+    if (minStock !== null && (Number.isNaN(minStock) || minStock < 0)) return fail(res, 400, 'Minimum stock must be a non-negative number.');
     const currency = b.currency === 'USD' ? 'USD' : 'Kz';
 
     const p = await Product.create({
@@ -207,8 +220,12 @@ async function create(req, res, next) {
       sku: b.sku,
       barcode: String(b.barcode || '').trim().slice(0, 64),
       category: b.category || 'General',
+      unit: String(b.unit || '').trim().slice(0, 40),
+      minStock: b.minStock === undefined || b.minStock === null || String(b.minStock).trim() === '' ? null : num(b.minStock),
+      notes: String(b.notes || b.description || '').trim().slice(0, 1000),
       currency,
       prices: { cash, credit, wholesale },
+      isActive: b.isActive === false || String(b.status || '').toLowerCase() === 'inactive' ? false : true,
     });
 
     if (opening > 0) {
@@ -253,6 +270,13 @@ async function update(req, res, next) {
     if (b.sku !== undefined) p.sku = b.sku;
     if (b.barcode !== undefined) p.barcode = String(b.barcode || '').trim().slice(0, 64);
     if (b.category !== undefined) p.category = b.category || 'General';
+    if (b.unit !== undefined) p.unit = String(b.unit || '').trim().slice(0, 40);
+    if (b.notes !== undefined || b.description !== undefined) p.notes = String(b.notes ?? b.description ?? '').trim().slice(0, 1000);
+    if (b.minStock !== undefined) {
+      const min = b.minStock === null || String(b.minStock).trim() === '' ? null : num(b.minStock);
+      if (min !== null && (Number.isNaN(min) || min < 0)) return fail(res, 400, 'Minimum stock must be a non-negative number.');
+      p.minStock = min;
+    }
 
     const src = b.prices || {};
     const map = { cash: src.cash ?? b.price, credit: src.credit, wholesale: src.wholesale };
@@ -384,7 +408,29 @@ async function imageRemove(req, res, next) {
   } catch (e) { next(e); }
 }
 
+// DELETE /api/products/:id
+// The frame's Danger zone: a product that has ever moved stock (a purchase, a sale, a transfer, an opening count)
+// keeps its history, so it is refused and the page points at Inactive instead. A product nobody ever touched goes.
+async function remove(req, res, next) {
+  try {
+    if (!validId(req.params.id)) return fail(res, 400, 'Invalid product id.');
+    const p = await Product.findById(req.params.id);
+    if (!p) return fail(res, 404, 'Product not found.');
+    const moves = await StockMove.countDocuments({ productId: p._id });
+    const onHand = (p.stock?.available || 0) + (p.stock?.damaged || 0);
+    if (moves > 0 || onHand > 0) {
+      return fail(res, 409, 'This product has stock history, so it cannot be deleted. Set it to Inactive instead.');
+    }
+    await logAudit({
+      entityType: 'Product', entityId: p._id, entityNumber: p.sku, action: 'DELETE',
+      reason: `Product ${p.sku} deleted`, before: productSnapshot(p), performedBy: req.user?._id || null,
+    });
+    await Product.deleteOne({ _id: p._id });
+    res.json({ success: true, data: { id: String(p._id), deleted: true } });
+  } catch (e) { next(e); }
+}
+
 module.exports = {
   list, stats, categories, stockSummary, getOne, ledger, byBarcode, create, update, setStatus,
-  imageUpload, imageDownload, imageRemove,
+  imageUpload, imageDownload, imageRemove, remove,
 };

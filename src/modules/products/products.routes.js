@@ -25,6 +25,7 @@ router.get('/:id/ledger', ctrl.ledger);
 router.post('/', authorizeRoles(...WRITE_ROLES), ctrl.create);
 router.put('/:id', authorizeRoles(...WRITE_ROLES), ctrl.update);
 router.patch('/:id/status', authorizeRoles(...WRITE_ROLES), ctrl.setStatus);
+router.delete('/:id', authorizeRoles('SUPER_ADMIN', 'MANAGER'), ctrl.remove);
 router.post('/:id/image', authorizeRoles(...WRITE_ROLES), rawImage, ctrl.imageUpload);
 router.get('/:id/image', ctrl.imageDownload);
 router.delete('/:id/image', authorizeRoles(...WRITE_ROLES), ctrl.imageRemove);
