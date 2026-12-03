@@ -9,6 +9,7 @@ const {
 } = require('../../shared/utils/guards');
 const { getNextSequence } = require('../../shared/services/sequence.service');
 const { logAudit } = require('../../shared/services/audit.service');
+const { resolveWarehouse, applyToWarehouse } = require('../warehouses/warehouses.core');
 
 function computeMovingAverageCost(prevQty, prevCost, addedQty, addedUnitCost) {
     const qPrev = toDecimal(prevQty);
@@ -41,6 +42,7 @@ async function receiveStock(
         referenceNumber = '',
         reason = '',
         allowInactiveProduct = false,
+        warehouseId = null,
         performedBy = null,
         date = new Date(),
     },
@@ -85,6 +87,7 @@ async function receiveStock(
             assertSameCurrency(product.currency, currency, `stock receipt (${product.sku})`);
         }
 
+        const wh = await resolveWarehouse(warehouseId, session);
         const beforeSnapshot = {
             available: product.stock.available,
             damaged: product.stock.damaged,
@@ -93,6 +96,7 @@ async function receiveStock(
         };
 
         const cleanQty = qtyDec.toDecimalPlaces(6).toNumber();
+        await applyToWarehouse(product, wh, stockBucket, cleanQty, session);
         const effectiveUnitCost = costDec.toDecimalPlaces(4).toNumber();
         const totalCost = mulMoney(cleanQty, effectiveUnitCost, 4);
 
@@ -115,6 +119,7 @@ async function receiveStock(
                 {
                     productId: product._id,
                     direction: 'IN',
+                    warehouseId: wh.id,
                     stockBucket,
                     quantity: cleanQty,
                     unitCost: effectiveUnitCost,
@@ -177,6 +182,7 @@ async function deductStock(
         referenceNumber = '',
         reason = '',
         allowInactiveProduct = false,
+        warehouseId = null,
         performedBy = null,
         date = new Date(),
     },
@@ -214,6 +220,7 @@ async function deductStock(
             assertSameCurrency(product.currency, currency, `stock deduction (${product.sku})`);
         }
 
+        const wh = await resolveWarehouse(warehouseId, session);
         const beforeSnapshot = {
             available: product.stock.available,
             damaged: product.stock.damaged,
@@ -226,6 +233,7 @@ async function deductStock(
         const currentBucketQty = product.stock[bucketField];
 
         assertSufficientStock(currentBucketQty, cleanQty, `${product.sku} [${stockBucket}]`);
+        await applyToWarehouse(product, wh, stockBucket, -cleanQty, session);
 
         product.stock[bucketField] = subMoney(currentBucketQty, cleanQty, 6);
         await product.save({ session });
@@ -241,6 +249,7 @@ async function deductStock(
                 {
                     productId: product._id,
                     direction: 'OUT',
+                    warehouseId: wh.id,
                     stockBucket,
                     quantity: cleanQty,
                     unitCost: effectiveUnitCost,
@@ -297,6 +306,7 @@ async function reclassifyDamagedStock({
     quantity,
     direction = 'TO_DAMAGED',
     reason = '',
+    warehouseId = null,
     performedBy = null,
     date = new Date(),
 }) {
@@ -336,6 +346,7 @@ async function reclassifyDamagedStock({
                 unitCost: product.cost,
                 currency: product.currency,
                 stockBucket: fromBucket,
+                warehouseId,
                 referenceType: 'ADJUSTMENT',
                 referenceId: product._id,
                 referenceNumber: refNumber,
@@ -353,6 +364,7 @@ async function reclassifyDamagedStock({
                 unitCost: product.cost,
                 currency: product.currency,
                 stockBucket: toBucket,
+                warehouseId,
                 referenceType: 'ADJUSTMENT',
                 referenceId: product._id,
                 referenceNumber: refNumber,

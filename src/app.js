@@ -28,6 +28,7 @@ const purchasesRoutes = require('./modules/purchasing/purchases.routes');
 const auditRoutes = require('./modules/audit/audit.routes');
 const whatsappRoutes = require('./modules/whatsapp/whatsapp.routes');
 const openingBalancesRoutes = require('./modules/opening-balances/openingBalances.routes');
+const warehousesRoutes = require('./modules/warehouses/warehouses.routes');
 
 const { corsOptions } = require('./shared/config/cors');
 const { buildLimiters } = require('./shared/middlewares/rateLimit');
@@ -83,6 +84,7 @@ app.use('/api/settings', settingsRoutes);
 app.use('/api/purchases', purchasesRoutes);
 app.use('/api/audit-logs', auditRoutes);
 app.use('/api/opening-balances', openingBalancesRoutes);
+app.use('/api/warehouses', warehousesRoutes);
 app.use('/api/whatsapp', whatsappRoutes);
 
 app.use((req, res) => {

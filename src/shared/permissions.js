@@ -27,6 +27,8 @@ const PATH_MODULE = {
   containers: 'purchasing',
   purchases: 'purchasing',
   transfers: 'products',
+  warehouses: 'products',
+  'warehouse-transfers': 'products',
   invoices: 'sales',
   proformas: 'sales',
   exchanges: 'sales',

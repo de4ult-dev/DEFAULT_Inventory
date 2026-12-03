@@ -40,9 +40,11 @@ const stockMoveSchema = new mongoose.Schema(
       enum: ['USD', 'Kz'],
       required: [true, 'Currency is required'],
     },
+    // null = the default warehouse (and every move made before warehouses existed)
+    warehouseId: { type: mongoose.Schema.Types.ObjectId, ref: 'Warehouse', default: null },
     referenceType: {
       type: String,
-      enum: ['INVOICE', 'RETURN', 'PURCHASE', 'CONTAINER', 'OPENING', 'ADJUSTMENT'],
+      enum: ['INVOICE', 'RETURN', 'PURCHASE', 'CONTAINER', 'OPENING', 'ADJUSTMENT', 'WAREHOUSE_TRANSFER'],
       required: true,
     },
     referenceId: {
@@ -73,6 +75,7 @@ const stockMoveSchema = new mongoose.Schema(
 );
 
 stockMoveSchema.index({ productId: 1, date: -1 });
+stockMoveSchema.index({ warehouseId: 1, date: -1 });
 stockMoveSchema.index({ referenceType: 1, referenceId: 1 });
 stockMoveSchema.index({ referenceNumber: 1, date: -1 });
 
