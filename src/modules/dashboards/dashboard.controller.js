@@ -5,6 +5,9 @@ const InvoiceItem = require('../invoices/invoiceItems');
 const { getDashboardSummary } = require('./dashboard.service');
 const Container = require('../container/containers');
 const Proforma = require('../proformas/proforma');
+const Collection = require('../collections/collection');
+const ReturnInvoice = require('../returns/returnInvoice');
+const CashMove = require('../treasury/cashMove');
 
 const { loadLowStock } = require('../settings/settings.service');
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -184,11 +187,53 @@ async function overview(req, res, next) {
       status: INV_STATUS[i.status] || i.status,
     }));
 
+    // The frame's Recent activity feed mixes four kinds of event; each row carries its own currency, never a sum.
+    const [raInvoices, raCollections, raReturns, raTransfers] = await Promise.all([
+      Invoice.find({ ...live, date: { $gte: from, $lte: to } }).sort({ date: -1 }).limit(6).lean(),
+      Collection.find({ status: { $ne: 'CANCELLED' }, date: { $gte: from, $lte: to } }).sort({ date: -1 }).limit(6).lean(),
+      ReturnInvoice.find({ status: { $ne: 'CANCELLED' }, date: { $gte: from, $lte: to } }).sort({ date: -1 }).limit(6).lean(),
+      CashMove.find({ referenceType: 'TRANSFER', direction: 'OUT', date: { $gte: from, $lte: to } }).sort({ date: -1 }).limit(6).lean(),
+    ]);
+    const stamp = (d) => (d ? new Date(d).getTime() : 0);
+    const recentActivity = [
+      ...raInvoices.map((i) => ({
+        type: 'SALES_INVOICE', reference: i.number, party: i.customerNameSnapshot || '',
+        amount: { usd: r2(i.totals?.usd || 0), kz: r2(i.totals?.kz || 0) }, at: i.date,
+      })),
+      ...raCollections.map((c) => ({
+        type: 'COLLECTION', reference: c.number, party: c.customerNameSnapshot || '',
+        amount: c.cashboxCurrency === 'USD' ? { usd: r2(c.cashboxAmount || 0), kz: 0 } : { usd: 0, kz: r2(c.cashboxAmount || 0) }, at: c.date,
+      })),
+      ...raReturns.map((r) => ({
+        type: 'RETURN', reference: r.number, party: r.customerNameSnapshot || '',
+        amount: { usd: r2(r.totals?.usd || 0), kz: r2(r.totals?.kz || 0) }, at: r.date,
+      })),
+      ...raTransfers.map((t) => ({
+        type: 'CASHBOX_TRANSFER', reference: t.referenceNumber, party: t.description || '',
+        amount: t.currency === 'USD' ? { usd: r2(t.amount || 0), kz: 0 } : { usd: 0, kz: r2(t.amount || 0) }, at: t.date,
+      })),
+    ].sort((a, b) => stamp(b.at) - stamp(a.at)).slice(0, 6)
+      .map((row) => ({ ...row, date: row.at ? new Date(row.at).toISOString().slice(0, 10) : '', at: undefined }));
+
+    // The six cards of the dashboard frame. Every figure is per currency; the summary service already reads
+    // cashboxes, customer and supplier balances, the collections of the period and the inventory valuation.
+    const sum = await getDashboardSummary({ from: from.toISOString(), to: to.toISOString() });
+    const cards = {
+      sales: { usd: r2(sum.sales.totals.usd), kz: r2(sum.sales.totals.kz) },
+      collections: { usd: r2(sum.collections.received.usd), kz: r2(sum.collections.received.kz) },
+      customerBalances: { usd: r2(sum.customerReceivables.usd), kz: r2(sum.customerReceivables.kz) },
+      supplierBalances: { usd: r2(sum.supplierPayables.usd), kz: r2(sum.supplierPayables.kz) },
+      inventoryValueAtCost: { usd: r2(sum.inventoryValuation.available.usd), kz: r2(sum.inventoryValuation.available.kz) },
+      cashboxBalances: { usd: r2(sum.cashBalances.usd), kz: r2(sum.cashBalances.kz) },
+    };
+
     res.json({
       success: true,
       data: {
         period,
         range: { from: from.toISOString(), to: to.toISOString() },
+        cards,
+        recentActivity,
         stats: {
           totalRevenue: { usd: r2(rev.usd), kz: r2(rev.kz), changePct: pctChange(rev.usd, prevRev.usd) },
           activeCustomers: {
