@@ -15,6 +15,7 @@ router.get('/drafts/:id', ctrl.drafts.getOne);
 router.put('/drafts/:id', authorizeRoles(...WRITE_ROLES), ctrl.drafts.update);
 router.post('/drafts/:id/post', authorizeRoles(...WRITE_ROLES), ctrl.drafts.post);
 router.post('/drafts/:id/discard', authorizeRoles(...WRITE_ROLES), ctrl.drafts.discard);
+router.get('/:id/export', require('../../shared/export/documents').exchange);
 router.get('/:id', ctrl.getOne);
 router.post('/', authorizeRoles(...WRITE_ROLES), ctrl.create);
 router.post('/:id/complete', authorizeRoles('SUPER_ADMIN', 'MANAGER', 'WAREHOUSE'), ctrl.complete);

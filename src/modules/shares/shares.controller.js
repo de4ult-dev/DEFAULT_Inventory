@@ -19,6 +19,7 @@ const TYPES = {
   SUPPLIER_PAYMENT: { read: () => require('../supplier-payments/supplierPayments.controller').getOne, print: () => documents.supplierPayment, roles: ['SUPER_ADMIN', 'MANAGER', 'ACCOUNTANT', 'VIEWER'] },
   CONTAINER: { read: () => require('../containers/containers.controller').getOne, print: () => documents.container },
   TRANSFER: { read: () => require('../transfers/transfers.controller').getOne, print: () => documents.transfer },
+  EXCHANGE: { read: () => require('../exchanges/exchanges.controller').getOne, print: () => documents.exchange },
 };
 
 const baseUrl = (req) => (process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');

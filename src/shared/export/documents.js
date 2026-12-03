@@ -89,6 +89,44 @@ const purchaseReturn = make('purchase-returns', () => require('../../modules/pur
   notes: d.cancelReason || '',
 }));
 
+const exchange = make('exchanges', () => require('../../modules/exchanges/exchanges.controller').getOne, (d, L) => {
+  // Two sides, each in its own currency: what the customer handed back, and what we gave in return.
+  const columns = (withCondition) => [
+    { key: 'name', label: L('item'), weight: 4 },
+    { key: 'qty', label: L('qty'), weight: 1, align: 'end' },
+    { key: 'price', label: L('unitPrice'), weight: 2, align: 'end', kind: 'money' },
+    ...(withCondition ? [{ key: 'condition', label: L('condition'), weight: 2 }] : []),
+    { key: 'total', label: L('lineTotal'), weight: 2, align: 'end', kind: 'money' },
+  ];
+  const row = (side, withCondition) => ({
+    name: `${side && side.skuSnapshot ? `${side.skuSnapshot}  ` : ''}${(side && side.nameSnapshot) || ''}`,
+    qty: (side && side.quantity) || 0,
+    price: money(side && side.unitCost, side && side.currency),
+    ...(withCondition ? { condition: side && side.stockBucket === 'DAMAGED' ? L('damaged') : L('backToStock') } : {}),
+    total: money(side && side.totalValue, side && side.currency),
+  });
+  const diff = d.difference || { takenBack: { usd: 0, kz: 0 }, given: { usd: 0, kz: 0 }, paidByCustomer: { usd: 0, kz: 0 } };
+  return {
+    fileName: 'Exchange', title: L('exchange'), number: d.ref, status: d.status,
+    meta: [
+      [L('customer'), d.customer || ''], [L('date'), day(d.date)],
+      [L('warehouse'), d.warehouse || ''], [L('createdBy'), d.createdBy || ''],
+    ],
+    tables: [
+      { heading: L('takenBack'), columns: columns(true), rows: [row(d.incoming, true)] },
+      { heading: L('given'), columns: columns(false), rows: [row(d.outgoing, false)] },
+    ],
+    // The difference per currency. USD and Kz are printed apart and never added together.
+    totals: [
+      { label: L('takenBack'), ...diff.takenBack },
+      { label: L('given'), ...diff.given },
+      { label: L('paidByCustomer'), bold: true, ...diff.paidByCustomer },
+      ...(d.cashboxEffect ? [{ label: L('cashboxEffect'), ...money(d.cashboxEffect.amount, d.cashboxEffect.currency) }] : []),
+    ],
+    notes: d.reason || '',
+  };
+});
+
 const collection = make('collections', () => require('../../modules/collections/collections.controller').getOne, (d, L) => ({
   fileName: 'Collection', title: L('collection'), number: d.number, status: d.status,
   meta: [
@@ -324,4 +362,4 @@ const cashboxMovements = reportHandler(() => require('../../modules/treasury/cas
   ],
 }));
 
-module.exports = { customerStatement, supplierStatement, warehouseStock, cashboxMovements, returnInvoice, purchaseReturn, collection, supplierPayment, container, transfer, auditLog, productList, capture };
+module.exports = { customerStatement, supplierStatement, warehouseStock, cashboxMovements, returnInvoice, purchaseReturn, collection, exchange, supplierPayment, container, transfer, auditLog, productList, capture };

@@ -4,6 +4,7 @@ const ExchangeDraft = require('./exchangeDraft');
 const Warehouse = require('../warehouses/warehouse');
 const Customer = require('../customers/customer');
 const Product = require('../inventory/product');
+const User = require('../users/user');
 const { cleanSettlement } = require('./exchanges.settlement');
 const { makeDraftHandlers, baseDto, httpErr } = require('../../shared/utils/drafts');
 const { createProductExchange, cancelProductExchange } = require('./exchanges.service');
@@ -14,6 +15,7 @@ const fail = (res, code, message) => res.status(code).json({ success: false, mes
 const validId = (id) => mongoose.Types.ObjectId.isValid(id);
 const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const day = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '');
+const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
 const settlementDto = (s) => (s && s.mode ? {
   mode: s.mode, direction: s.direction, amount: s.amount, currency: s.currency,
@@ -74,7 +76,39 @@ async function getOne(req, res, next) {
     if (!validId(req.params.id)) return fail(res, 400, 'Invalid exchange id.');
     const x = await ProductExchange.findById(req.params.id).lean();
     if (!x) return fail(res, 404, 'Exchange not found.');
-    res.json({ success: true, data: { ...toDto(x), outgoing: x.outgoing, incoming: x.incoming, exchangeRate: x.exchangeRate } });
+    // The frame shows the two sides of the exchange and what the difference comes to, per currency.
+    // USD and Kz are never added or converted here: each side keeps its own currency.
+    const side = (v, cur) => (String(cur).toUpperCase() === 'USD'
+      ? { usd: round2(Number(v) || 0), kz: 0 } : { usd: 0, kz: round2(Number(v) || 0) });
+    const takenBack = side(x.incoming && x.incoming.totalValue, x.incoming && x.incoming.currency);
+    const given = side(x.outgoing && x.outgoing.totalValue, x.outgoing && x.outgoing.currency);
+    let paidByCustomer = { usd: round2(given.usd - takenBack.usd), kz: round2(given.kz - takenBack.kz) };
+    const s = x.settlement;
+    // When a difference was agreed, that amount is what the customer pays (or is paid), in its own currency.
+    if (s && Number(s.amount)) {
+      const signed = String(s.direction || '').toUpperCase() === 'WE_PAY' ? -Number(s.amount) : Number(s.amount);
+      paidByCustomer = side(signed, s.currency);
+    }
+    const cashboxEffect = s && s.mode === 'CASH'
+      ? { cashbox: s.cashboxNameSnapshot || '', amount: Number(s.amount) || 0, currency: s.currency, direction: s.direction, applied: !!s.applied, reversed: !!s.reversed }
+      : null;
+    const stockEffect = [
+      { product: (x.outgoing && x.outgoing.nameSnapshot) || '', qty: -Number((x.outgoing && x.outgoing.quantity) || 0) },
+      { product: (x.incoming && x.incoming.nameSnapshot) || '', qty: Number((x.incoming && x.incoming.quantity) || 0) },
+    ];
+    // No warehouse on the exchange means the main warehouse, so the document names it instead of leaving a gap.
+    const wh = x.warehouseId ? await Warehouse.findById(x.warehouseId).lean() : await Warehouse.findOne({ isDefault: true }).lean();
+    const who = x.createdBy ? await User.findById(x.createdBy).lean() : null;
+    res.json({
+      success: true,
+      data: {
+        ...toDto(x), outgoing: x.outgoing, incoming: x.incoming, exchangeRate: x.exchangeRate,
+        warehouse: wh ? (wh.name || '') : '',
+        createdBy: who ? (who.name || who.username || '') : '',
+        difference: { takenBack, given, paidByCustomer },
+        cashboxEffect, stockEffect,
+      },
+    });
   } catch (e) { next(e); }
 }
 
