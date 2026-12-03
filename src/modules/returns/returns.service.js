@@ -251,6 +251,11 @@ async function createReturnInvoice({
             const lineTotal = discountPercent
                 ? toDecimal(mulMoney(cleanQty, unitPrice, 2)).times(toDecimal(100 - discountPercent)).div(100).toDecimalPlaces(2).toNumber()
                 : mulMoney(cleanQty, unitPrice, 2);
+            // A damaged item is accepted back into the damaged bucket but without credit: it still leaves the
+            // customer's hands and still counts as returned, and the customer is paid nothing for it. The line
+            // reads unit price 0.00 and line 0.00, which is what the printed return shows.
+            const damaged = stockBucket === 'DAMAGED';
+            const creditedLineTotal = damaged ? 0 : lineTotal;
 
             const returnUnitCost =
                 rawItem.unitCost !== undefined && rawItem.unitCost !== null
@@ -275,9 +280,9 @@ async function createReturnInvoice({
             );
 
             if (product.currency === 'USD') {
-                totalsUsd = totalsUsd.plus(lineTotal);
+                totalsUsd = totalsUsd.plus(creditedLineTotal);
             } else {
-                totalsKz = totalsKz.plus(lineTotal);
+                totalsKz = totalsKz.plus(creditedLineTotal);
             }
 
             processedItems.push({
@@ -286,10 +291,10 @@ async function createReturnInvoice({
                 nameSnapshot: product.name,
                 stockBucket,
                 quantity: cleanQty,
-                unitPrice,
-                discountPercent,
+                unitPrice: damaged ? 0 : unitPrice,
+                discountPercent: damaged ? 0 : discountPercent,
                 currency: product.currency,
-                lineTotal,
+                lineTotal: creditedLineTotal,
                 unitCostSnapshot: returnUnitCost,
             });
         }

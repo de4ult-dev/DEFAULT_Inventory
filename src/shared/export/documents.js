@@ -34,12 +34,15 @@ function make(getOneName, loadHandler, build) {
 // documents without discounts print exactly as before.
 const items = (L, rows) => {
   const withDiscount = rows.some((r) => r.disc !== undefined);
+  // A return line says where the goods go: back to stock, or to the damaged bucket with no credit.
+  const withCondition = rows.some((r) => r.condition !== undefined);
   return {
     heading: L('items'),
     columns: [
       { key: 'name', label: L('item'), weight: 4 },
       { key: 'qty', label: L('qty'), weight: 1, align: 'end' },
       { key: 'price', label: L('unitPrice'), weight: 2, align: 'end', kind: 'money' },
+      ...(withCondition ? [{ key: 'condition', label: L('condition'), weight: 2 }] : []),
       ...(withDiscount ? [{ key: 'disc', label: L('discount'), weight: 1, align: 'end' }] : []),
       { key: 'total', label: L('lineTotal'), weight: 2, align: 'end', kind: 'money' },
     ],
@@ -65,6 +68,7 @@ const returnInvoice = make('returns', () => require('../../modules/returns/retur
   meta: [[L('customer'), d.customer || ''], [L('date'), d.date], [L('invoice'), d.invoiceNumber || ''], [L('reason'), d.reason || '']],
   tables: [items(L, (d.items || []).map((i) => ({
     name: `${i.sku ? `${i.sku}  ` : ''}${i.name || ''}`, qty: i.quantity, price: money(i.unitPrice, i.currency),
+    condition: i.stockBucket === 'DAMAGED' ? L('damaged') : L('backToStock'),
     disc: i.discountPercent ? `${num(i.discountPercent)}%` : '-',
     total: money(i.lineTotal, i.currency),
   })))],

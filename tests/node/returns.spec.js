@@ -157,3 +157,45 @@ describe('no manual exchange rate on invoices', () => {
     assert.equal(r.body.data.status, 'Paid');
   });
 });
+
+describe('a damaged item comes back without credit', () => {
+  it('the damaged line pays the customer nothing and the goods land in the damaged bucket', async () => {
+    const c = await seed.customer(admin, { type: 'CREDIT' });
+    const p = await seed.product(admin, { openingStock: 10, prices: { cash: 5, credit: 6, wholesale: 4 } });
+    const inv = await api(sales).post('/api/invoices').send({
+      customerId: c.id, type: 'CREDIT', items: [{ productId: p.id, quantity: 3 }] });
+    assert.equal(inv.status, 201, JSON.stringify(inv.body));
+    assert.equal((await seed.getCustomer(admin, c.id)).balanceUsd, 18);
+    assert.equal((await seed.getProduct(admin, p.id)).stock, 7);
+
+    const r = await ret(sales, {
+      invoiceId: inv.body.data.id,
+      items: [
+        { productId: p.id, quantity: 1, stockBucket: 'DAMAGED' },
+        { productId: p.id, quantity: 1, stockBucket: 'AVAILABLE' },
+      ],
+      reason: 'one damaged' });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    // Only the sellable line is money: one unit at the invoice price of 6.
+    assert.deepEqual(r.body.data.total, { usd: 6, kz: 0 });
+    assert.deepEqual(r.body.data.credited, { usd: 6, kz: 0 });
+    assert.deepEqual(r.body.data.refunded, { usd: 0, kz: 0 });
+    const damagedLine = r.body.data.items.find((i) => i.stockBucket === 'DAMAGED');
+    const goodLine = r.body.data.items.find((i) => i.stockBucket === 'AVAILABLE');
+    // The damaged line reads unit price 0.00 and line 0.00, as the design shows.
+    assert.equal(damagedLine.unitPrice, 0);
+    assert.equal(damagedLine.lineTotal, 0);
+    assert.equal(goodLine.unitPrice, 6);
+    assert.equal(goodLine.lineTotal, 6);
+
+    // The customer is credited the sellable unit only.
+    assert.equal((await seed.getCustomer(admin, c.id)).balanceUsd, 12);
+    const after = await seed.getProduct(admin, p.id);
+    assert.equal(after.stock, 8, 'the sellable unit is back on the shelf');
+    assert.equal(after.damaged, 1, 'the damaged unit is in the damaged bucket');
+    // Both units count as returned, so neither can be returned again.
+    const d = (await api(admin).get(`/api/invoices/${inv.body.data.id}`)).body.data;
+    assert.equal(d.items[0].returnedQty, 2);
+    assert.equal(d.items[0].returnableQty, 1);
+  });
+});
