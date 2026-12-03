@@ -43,6 +43,8 @@ const userSchema = new mongoose.Schema(
         },
         // Per-user overrides of the role defaults: { module: 'NONE'|'VIEW'|'EDIT'|'FULL' } (see shared/permissions.js)
         modulePermissions: { type: mongoose.Schema.Types.Mixed, default: {} },
+        // Warehouses this user may not use or see (API answers 403, lists hide them). Empty = no restriction.
+        blockedWarehouseIds: { type: [mongoose.Schema.Types.ObjectId], default: [] },
         isActive: {
             type: Boolean,
             default: true,

@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const Warehouse = require('../warehouses/warehouse');
 const mongoose = require('mongoose');
 const User = require('./user');
 const perms = require('../../shared/permissions');
@@ -23,6 +24,7 @@ function toDto(u) {
     modulePermissions: u.modulePermissions || {},
     effectivePermissions: perms.effectivePermissions(u),
     isActive: !!u.isActive,
+    blockedWarehouseIds: (u.blockedWarehouseIds || []).map(String),
     lastLoginAt: u.lastLoginAt || null,
     status: !u.isActive ? 'SUSPENDED' : u.lockedAt ? 'LOCKED' : 'ACTIVE',
     failedLoginAttempts: u.failedLoginAttempts || 0,
@@ -32,7 +34,7 @@ function toDto(u) {
   };
 }
 // What gets written to the audit log: never a password or hash.
-const snap = (u) => ({ fullName: u.fullName, email: u.email, username: u.username, role: u.role, permissions: u.permissions || [], modulePermissions: u.modulePermissions || {}, isActive: !!u.isActive });
+const snap = (u) => ({ fullName: u.fullName, email: u.email, username: u.username, role: u.role, permissions: u.permissions || [], modulePermissions: u.modulePermissions || {}, isActive: !!u.isActive, blockedWarehouseIds: (u.blockedWarehouseIds || []).map(String) });
 
 // Temporary password: 12 characters, no look-alike characters (0/O, 1/l/I). Shown once to the admin.
 const TEMP_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
@@ -178,6 +180,12 @@ async function update(req, res, next) {
       if (!mp) return fail(res, 400, 'modulePermissions must map a module to NONE, VIEW, EDIT or FULL.');
       u.modulePermissions = mp;
       u.markModified('modulePermissions');
+    }
+    if (b.blockedWarehouseIds !== undefined) {
+      const ids = Array.isArray(b.blockedWarehouseIds) ? [...new Set(b.blockedWarehouseIds.map(String))] : null;
+      if (!ids || ids.some((x) => !validId(x))) return fail(res, 400, 'blockedWarehouseIds must be a list of warehouse ids.');
+      if ((await Warehouse.countDocuments({ _id: { $in: ids } })) !== ids.length) return fail(res, 400, 'Unknown warehouse in blockedWarehouseIds.');
+      u.blockedWarehouseIds = ids;
     }
     let loseAdmin = false;
     if (b.role !== undefined) {

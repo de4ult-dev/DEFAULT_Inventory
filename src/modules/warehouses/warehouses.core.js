@@ -90,4 +90,17 @@ async function applyToWarehouse(product, wh, bucket, delta, session = null) {
   await row.save({ session });
 }
 
-module.exports = { ensureDefault, resolveWarehouse, applyToWarehouse, defaultQty, othersTotal, qtyIn, httpErr, field };
+// Per-user warehouse blocking. SUPER_ADMIN is never blocked. The decision uses the stored user, never the request body.
+const blockedIds = (user) => (user && user.role !== 'SUPER_ADMIN' ? (user.blockedWarehouseIds || []).map(String) : []);
+const canUseWarehouse = (user, id) => !blockedIds(user).includes(String(id));
+function assertWarehouseAccess(user, id) {
+  if (!canUseWarehouse(user, id)) throw httpErr(403, 'You do not have access to this warehouse.');
+}
+// null / undefined means the main warehouse: check against its real id.
+async function assertWarehouseAccessOrDefault(user, id, session = null) {
+  const real = id ? id : (await ensureDefault(session))._id;
+  assertWarehouseAccess(user, real);
+  return real;
+}
+
+module.exports = { blockedIds, canUseWarehouse, assertWarehouseAccess, assertWarehouseAccessOrDefault, ensureDefault, resolveWarehouse, applyToWarehouse, defaultQty, othersTotal, qtyIn, httpErr, field };

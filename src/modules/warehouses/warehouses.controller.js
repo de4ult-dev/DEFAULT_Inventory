@@ -3,11 +3,12 @@ const Warehouse = require('./warehouse');
 const WarehouseStock = require('./warehouseStock');
 const Product = require('../inventory/product');
 const StockMove = require('../inventory/stockMove');
-const { ensureDefault } = require('./warehouses.core');
+const { ensureDefault, blockedIds, canUseWarehouse } = require('./warehouses.core');
 const { getNextSequence } = require('../../shared/services/sequence.service');
 const { logAudit } = require('../../shared/services/audit.service');
 const { toDecimal } = require('../../shared/utils/money');
 
+const denied = (res) => res.status(403).json({ success: false, message: 'You do not have access to this warehouse.' });
 const fail = (res, code, message) => res.status(code).json({ success: false, message });
 const validId = (id) => mongoose.Types.ObjectId.isValid(id);
 const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -70,6 +71,8 @@ async function list(req, res, next) {
     if (String(req.query.status).toLowerCase() === 'active') q.isActive = true;
     if (String(req.query.status).toLowerCase() === 'inactive') q.isActive = false;
     if (req.query.search) { const rx = new RegExp(esc(req.query.search), 'i'); q.$or = [{ name: rx }, { code: rx }, { location: rx }]; }
+    const blocked = blockedIds(req.user);
+    if (blocked.length) q._id = { $nin: blocked };
     const rows = await Warehouse.find(q).sort({ isDefault: -1, name: 1 }).lean();
     const data = [];
     for (const w of rows) data.push(toDto(w, summarize(await stockMap(w))));
@@ -83,6 +86,7 @@ async function getOne(req, res, next) {
     if (!validId(req.params.id)) return fail(res, 400, 'Invalid warehouse id.');
     const w = await Warehouse.findById(req.params.id).lean();
     if (!w) return fail(res, 404, 'Warehouse not found.');
+    if (!canUseWarehouse(req.user, w._id)) return denied(res);
     res.json({ success: true, data: toDto(w, summarize(await stockMap(w))) });
   } catch (e) { next(e); }
 }
@@ -108,6 +112,7 @@ async function update(req, res, next) {
     if (!validId(req.params.id)) return fail(res, 400, 'Invalid warehouse id.');
     const w = await Warehouse.findById(req.params.id);
     if (!w) return fail(res, 404, 'Warehouse not found.');
+    if (!canUseWarehouse(req.user, w._id)) return denied(res);
     const b = req.body || {};
     const before = { name: w.name, location: w.location, notes: w.notes };
     if (b.name !== undefined) {
@@ -132,6 +137,7 @@ async function setStatus(req, res, next) {
     if (typeof b.isActive !== 'boolean') return fail(res, 400, 'isActive (true or false) is required.');
     const w = await Warehouse.findById(req.params.id);
     if (!w) return fail(res, 404, 'Warehouse not found.');
+    if (!canUseWarehouse(req.user, w._id)) return denied(res);
     if (!b.isActive) {
       if (w.isDefault) return fail(res, 400, 'The main warehouse cannot be switched off.');
       const s = summarize(await stockMap(w));
@@ -152,6 +158,7 @@ async function stock(req, res, next) {
     if (!validId(req.params.id)) return fail(res, 400, 'Invalid warehouse id.');
     const w = await Warehouse.findById(req.params.id).lean();
     if (!w) return fail(res, 404, 'Warehouse not found.');
+    if (!canUseWarehouse(req.user, w._id)) return denied(res);
     const map = await stockMap(w);
     let items = Object.values(map);
     if (req.query.search) { const rx = new RegExp(esc(req.query.search), 'i'); items = items.filter((i) => rx.test(i.product.name) || rx.test(i.product.sku)); }
@@ -180,6 +187,7 @@ async function movements(req, res, next) {
     if (!validId(req.params.id)) return fail(res, 400, 'Invalid warehouse id.');
     const w = await Warehouse.findById(req.params.id).lean();
     if (!w) return fail(res, 404, 'Warehouse not found.');
+    if (!canUseWarehouse(req.user, w._id)) return denied(res);
     const q = w.isDefault ? { $or: [{ warehouseId: null }, { warehouseId: w._id }] } : { warehouseId: w._id };
     if (req.query.productId) { if (!validId(req.query.productId)) return fail(res, 400, 'Invalid productId.'); q.productId = req.query.productId; }
     const d = String(req.query.direction || '').toUpperCase();

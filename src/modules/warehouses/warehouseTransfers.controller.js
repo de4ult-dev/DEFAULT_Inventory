@@ -1,7 +1,7 @@
 const mongoose = require('mongoose');
 const WarehouseTransfer = require('./warehouseTransfer');
 const svc = require('./warehouseTransfers.service');
-const { ensureDefault } = require('./warehouses.core');
+const { ensureDefault, blockedIds, canUseWarehouse, assertWarehouseAccessOrDefault } = require('./warehouses.core');
 
 const fail = (res, code, message) => res.status(code).json({ success: false, message });
 const validId = (id) => mongoose.Types.ObjectId.isValid(id);
@@ -35,6 +35,8 @@ async function list(req, res, next) {
       if (!validId(req.query.warehouseId)) return fail(res, 400, 'Invalid warehouseId.');
       f.$or = [{ fromWarehouseId: req.query.warehouseId }, { toWarehouseId: req.query.warehouseId }];
     }
+    const blocked = blockedIds(req.user);
+    if (blocked.length) { f.fromWarehouseId = { $nin: blocked }; f.toWarehouseId = { $nin: blocked }; }
     if (String(req.query.underReview) === 'true') f['differences.status'] = 'UNDER_REVIEW';
     const rows = await WarehouseTransfer.find(f).sort({ date: -1, createdAt: -1 }).limit(500);
     res.json({ success: true, total: rows.length, data: rows.map(toDto) });
@@ -46,6 +48,7 @@ async function getOne(req, res, next) {
     if (!validId(req.params.id)) return fail(res, 400, 'Invalid transfer id.');
     const t = await WarehouseTransfer.findById(req.params.id);
     if (!t) return fail(res, 404, 'Transfer not found.');
+    if (!canUseWarehouse(req.user, t.fromWarehouseId) || !canUseWarehouse(req.user, t.toWarehouseId)) return fail(res, 403, 'You do not have access to this warehouse.');
     res.json({ success: true, data: toDto(t) });
   } catch (e) { next(e); }
 }
@@ -55,6 +58,8 @@ async function create(req, res, next) {
   try {
     const b = req.body || {};
     await ensureDefault();
+    await assertWarehouseAccessOrDefault(req.user, b.fromWarehouseId);
+    await assertWarehouseAccessOrDefault(req.user, b.toWarehouseId);
     const { transfer } = await svc.createTransfer({
       fromWarehouseId: b.fromWarehouseId, toWarehouseId: b.toWarehouseId, items: b.items, notes: String(b.notes || ''),
       performedBy: req.user._id,
@@ -63,10 +68,21 @@ async function create(req, res, next) {
   } catch (e) { fix(e, res, next); }
 }
 
+// 403 when the transfer touches a warehouse the user is blocked from.
+async function guard(req, res) {
+  const t = await WarehouseTransfer.findById(req.params.id).lean();
+  if (t && (!canUseWarehouse(req.user, t.fromWarehouseId) || !canUseWarehouse(req.user, t.toWarehouseId))) {
+    fail(res, 403, 'You do not have access to this warehouse.');
+    return false;
+  }
+  return true;
+}
+
 // POST :id/receive { items?:[{productId, stockBucket?, receivedQuantity}], notes? }
 async function receive(req, res, next) {
   try {
     if (!validId(req.params.id)) return fail(res, 400, 'Invalid transfer id.');
+    if (!(await guard(req, res))) return;
     const b = req.body || {};
     const { transfer } = await svc.receiveTransfer({ transferId: req.params.id, items: b.items, notes: String(b.notes || ''), performedBy: req.user._id });
     res.json({ success: true, data: toDto(transfer) });
@@ -77,6 +93,7 @@ async function receive(req, res, next) {
 async function resolve(req, res, next) {
   try {
     if (!validId(req.params.id)) return fail(res, 400, 'Invalid transfer id.');
+    if (!(await guard(req, res))) return;
     const b = req.body || {};
     if (!b.productId || !validId(b.productId)) return fail(res, 400, 'Valid productId is required.');
     const { transfer } = await svc.resolveDifference({
@@ -90,6 +107,7 @@ async function resolve(req, res, next) {
 async function cancel(req, res, next) {
   try {
     if (!validId(req.params.id)) return fail(res, 400, 'Invalid transfer id.');
+    if (!(await guard(req, res))) return;
     const { transfer } = await svc.cancelTransfer({ transferId: req.params.id, reason: String((req.body || {}).reason || ''), performedBy: req.user._id });
     res.json({ success: true, data: toDto(transfer) });
   } catch (e) { fix(e, res, next); }
