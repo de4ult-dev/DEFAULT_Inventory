@@ -26,7 +26,8 @@
     "mongoose": "^9.12.3",
     "morgan": "^1.12.1",
     "nodemailer": "^10.6.1",
-    "pdfkit": "^0.21.0"
+    "pdfkit": "^0.21.0",
+    "qrcode-generator": "^2.0.4"
   },
   "devDependencies": {
     "mongodb-memory-server": "^11.4.0",

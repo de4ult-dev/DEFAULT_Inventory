@@ -28,6 +28,21 @@ const dto = (s) => ({
   openCount: s.openCount, lastOpenedAt: s.lastOpenedAt || null, createdAt: s.createdAt,
 });
 
+// Makes one link and returns it. Shared by the share endpoint and by the QR printed on a document, so both
+// record the same audit row and both honour the same 7-day life.
+async function mintShareUrl({ req, type, id, number, lang, user }) {
+  const token = crypto.randomBytes(32).toString('base64url');
+  const link = await ShareLink.create({
+    tokenHash: hash(token), docType: type, docId: id, docNumber: number || '', lang: lang === 'ar' ? 'ar' : 'en',
+    createdBy: user._id, expiresAt: new Date(Date.now() + TTL_DAYS * 86400000),
+  });
+  await logAudit({
+    entityType: 'ShareLink', entityId: link._id, entityNumber: link.docNumber, action: 'CREATE',
+    reason: `Share link for ${type} ${link.docNumber}`, after: { docType: type, docId: String(id), expiresAt: link.expiresAt }, performedBy: user._id,
+  });
+  return { link, url: `${baseUrl(req)}/api/shares/public/${token}` };
+}
+
 // POST /api/shares  { type, id, lang? }
 // The person must be allowed to read that document. The link is shown ONCE, here; only its hash is kept.
 async function create(req, res, next) {
@@ -41,17 +56,8 @@ async function create(req, res, next) {
     const got = await documents.capture(t.read(), { params: { id: String(b.id) }, query: {}, user: req.user, headers: {} });
     if (got.status !== 200 || !got.body || !got.body.data) return res.status(got.status).json(got.body);
     const lang = ['ar', 'en'].includes(String(b.lang || '').toLowerCase()) ? String(b.lang).toLowerCase() : 'en';
-    const token = crypto.randomBytes(32).toString('base64url');
     const d = got.body.data;
-    const link = await ShareLink.create({
-      tokenHash: hash(token), docType: type, docId: b.id, docNumber: d.number || d.ref || '', lang,
-      createdBy: req.user._id, expiresAt: new Date(Date.now() + TTL_DAYS * 86400000),
-    });
-    await logAudit({
-      entityType: 'ShareLink', entityId: link._id, entityNumber: link.docNumber, action: 'CREATE',
-      reason: `Share link for ${type} ${link.docNumber}`, after: { docType: type, docId: String(b.id), expiresAt: link.expiresAt }, performedBy: req.user._id,
-    });
-    const url = `${baseUrl(req)}/api/shares/public/${token}`;
+    const { link, url } = await mintShareUrl({ req, type, id: b.id, number: d.number || d.ref || '', lang, user: req.user });
     const text = `${link.docNumber}\n${url}`;
     res.status(201).json({
       success: true,
@@ -110,4 +116,4 @@ async function open(req, res, next) {
   } catch (e) { return next(e); }
 }
 
-module.exports = { create, list, revoke, open, TYPES };
+module.exports = { create, list, revoke, open, mintShareUrl, TYPES };

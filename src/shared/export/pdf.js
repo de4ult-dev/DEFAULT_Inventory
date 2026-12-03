@@ -3,6 +3,7 @@ const PDFDocument = require('pdfkit');
 const { drawLine, wrap, fit, width } = require('./text');
 const { t, statusWord } = require('./labels');
 const { num, moneyLines, amountText } = require('./format');
+const { drawQr } = require('./qr');
 
 const FONT_DIR = path.join(__dirname, '..', '..', '..', 'assets', 'fonts');
 const M = 40; // page margin
@@ -83,7 +84,8 @@ function renderPdf(spec, lang = 'en') {
     function meta() {
       const rows = (spec.meta || []).filter((m) => m[1] !== '' && m[1] != null);
       if (!rows.length) return;
-      const colW = W / 2;
+      // the QR takes the right corner, so the facts stay on the other side of it
+      const colW = spec.qr ? (W * 0.62) / 2 : W / 2;
       for (let i = 0; i < rows.length; i += 2) {
         const pair = rows.slice(i, i + 2);
         const cells = pair.map(([k, v]) => {
@@ -176,7 +178,15 @@ function renderPdf(spec, lang = 'en') {
     }
 
     header();
+    let qrBottom = 0;
+    if (spec.qr) {
+      const qs = 72; // about 25mm on A4: each module stays above half a millimetre, which is what a phone camera needs
+      // the code sits in the corner away from the facts, so it never runs under them in either direction
+      drawQr(doc, spec.qr, rtl ? L : L + W - qs, y, qs);
+      qrBottom = y + qs + 8;
+    }
     meta();
+    if (y < qrBottom) y = qrBottom;
     for (const tb of spec.tables || []) table(tb);
     totals();
     // The amount in words, one line per currency, and the name of the person who made the document.

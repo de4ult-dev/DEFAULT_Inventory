@@ -172,6 +172,16 @@ async function exportOne(req, res, next) {
     ]);
     const ret = await returnedMap([inv._id]);
     const d = toDto(inv, ret[String(inv._id)]);
+    const wantLang = String((req.query && req.query.lang) || '').toLowerCase() === 'ar' ? 'ar' : 'en';
+    // The QR on the page carries the signed link from 0037, minted here so the printed page opens the invoice.
+    // ?qr=0 prints without it. A PDF opened through such a link never mints another one.
+    let qr = '';
+    const isPdf = String((req.query && req.query.format) || 'pdf').toLowerCase() === 'pdf';
+    if (isPdf && String((req.query && req.query.qr) || '1') !== '0' && typeof req.get === 'function') {
+      const { mintShareUrl } = require('../shares/shares.controller');
+      const minted = await mintShareUrl({ req, type: 'INVOICE', id: String(inv._id), number: d.number, lang: wantLang, user: req.user });
+      qr = minted.url;
+    }
     const money = (amount, cur) => (String(cur).toUpperCase() === 'USD' ? { usd: amount, kz: 0 } : { usd: 0, kz: amount });
     return await sendExport(req, res, (lang, L) => ({
       fileName: 'Invoice',
@@ -225,6 +235,7 @@ async function exportOne(req, res, next) {
         ...(d.total.kz ? [amountInWords(d.total.kz, 'Kz', lang)] : []),
       ],
       signature: maker ? maker.fullName : '',
+      qr,
       notes: d.notes,
     }));
   } catch (e) { return next(e); }
