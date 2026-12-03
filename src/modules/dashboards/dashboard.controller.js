@@ -75,6 +75,17 @@ function buildPeriod(period, custom) {
       const d = new Date(from.getTime() + i * 86400000);
       buckets.push({ key: dayKey(d), label: period === '7D' ? `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}` : `${d.getUTCDate()}/${d.getUTCMonth() + 1}` });
     }
+  } else if (period === 'FUTURE') {
+    // The page's "Future only" tab: what is dated after today, month by month, over the next six months.
+    unit = 'month';
+    from = new Date(todayUtc.getTime() + DAY_MS);
+    // The buckets start at the month tomorrow falls in, so nothing dated soon is left out of the chart.
+    const startMonth = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), 1));
+    to = new Date(Date.UTC(startMonth.getUTCFullYear(), startMonth.getUTCMonth() + 6, 0, 23, 59, 59, 999));
+    for (let i = 0; i < 6; i++) {
+      const d = new Date(Date.UTC(startMonth.getUTCFullYear(), startMonth.getUTCMonth() + i, 1));
+      buckets.push({ key: monthKey(d), label: MONTHS[d.getUTCMonth()] });
+    }
   } else {
     const n = { '3M': 3, '6M': 6, '1Y': 12 }[period];
     from = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - (n - 1), 1));
@@ -100,13 +111,14 @@ function pctChange(cur, prev) {
 
 const INV_STATUS = { PAID: 'Paid', PARTIAL: 'Partial', UNPAID: 'Unpaid' };
 
-// GET /api/dashboard?period=TODAY|7D|1M|3M|6M|1Y   (default 6M), or ?from=&to= for a custom range
+// GET /api/dashboard?period=TODAY|7D|1M|3M|6M|1Y|FUTURE   (default 6M), or ?from=&to= for a custom range
+// FUTURE is the frame's "Future only" tab: documents dated after today, six monthly buckets from tomorrow.
 async function overview(req, res, next) {
   try {
     const hasCustom = Boolean((req.query && req.query.from) || (req.query && req.query.to));
     const period = hasCustom
       ? 'CUSTOM'
-      : (['TODAY', '7D', '1M', '3M', '6M', '1Y'].includes(String(req.query.period).toUpperCase())
+      : (['TODAY', '7D', '1M', '3M', '6M', '1Y', 'FUTURE'].includes(String(req.query.period).toUpperCase())
         ? String(req.query.period).toUpperCase() : '6M');
     const built = buildPeriod(period, hasCustom ? { from: req.query.from, to: req.query.to } : null);
     if (built.error) return res.status(400).json({ success: false, message: built.error });
