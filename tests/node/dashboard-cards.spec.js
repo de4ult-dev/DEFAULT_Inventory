@@ -64,3 +64,56 @@ describe('dashboard overview: the needs attention panel', () => {
     assert.equal(b.data.needsAttention.itemsBelowMinimumStock, b.data.stats.productsInStock.lowStock);
   });
 });
+
+describe('dashboard overview: the period tabs', () => {
+  const dashQ = async (q) => (await api(admin).get(`/api/dashboard${q}`));
+
+  it('the Today tab is one day in 24 hours, and today\'s invoice lands in its hour', async () => {
+    const t = (await api(admin).post('/api/transfers').send({ customerId: cust.id, productId: prod.id, quantity: 1 })).body.data;
+    const done = await api(admin).post(`/api/transfers/${t.id}/complete`).send({});
+    assert.equal(done.status, 200, JSON.stringify(done.body));
+    const r = await dashQ('?period=TODAY');
+    assert.equal(r.status, 200);
+    assert.equal(r.body.data.period, 'TODAY');
+    assert.equal(r.body.data.chart.length, 24);
+    const sum = r.body.data.chart.reduce((a, b) => a + b.usd, 0);
+    assert.equal(sum, 12, 'the invoice sold on credit at 12 USD is in today\'s chart');
+    const hour = new Date().getUTCHours();
+    assert.equal(r.body.data.chart[hour].usd, 12);
+  });
+
+  it('a custom range buckets by day and only counts what falls inside it', async () => {
+    const today = new Date();
+    const day = (d) => d.toISOString().slice(0, 10);
+    const threeDaysAgo = new Date(today.getTime() - 3 * 86400000);
+    const r = await dashQ(`?from=${day(threeDaysAgo)}&to=${day(today)}`);
+    assert.equal(r.status, 200);
+    assert.equal(r.body.data.period, 'CUSTOM');
+    assert.equal(r.body.data.chart.length, 4);
+    assert.equal(r.body.data.chart.reduce((a, b) => a + b.usd, 0), 12);
+    const old = await dashQ(`?from=2020-01-01&to=2020-01-31`);
+    assert.equal(old.body.data.period, 'CUSTOM');
+    assert.equal(old.body.data.chart.length, 31);
+    assert.equal(old.body.data.stats.totalRevenue.usd, 0, 'nothing sold in 2020');
+  });
+
+  it('a range wider than a month buckets by month, and a broken range is refused', async () => {
+    const r = await dashQ('?from=2026-01-01&to=2026-12-31');
+    assert.equal(r.status, 200);
+    assert.equal(r.body.data.chart.length, 12);
+    assert.equal((await dashQ('?from=2026-01-01')).status, 400);
+    assert.equal((await dashQ('?from=2026-13-01&to=2026-12-31')).status, 400);
+    assert.equal((await dashQ('?from=2026-02-10&to=2026-02-01')).status, 400);
+  });
+
+  it('the proforma panel counts drafts waiting to be converted, not the converted ones', async () => {
+    const Proforma = require('../../src/modules/proformas/proforma');
+    const base = { customerId: cust.id, date: new Date(), validUntil: null, items: [], totals: { usd: 0, kz: 0 } };
+    await Proforma.create({ ...base, number: 'PF-CARD-1', status: 'DRAFT' });
+    await Proforma.create({ ...base, number: 'PF-CARD-2', status: 'DRAFT' });
+    await Proforma.create({ ...base, number: 'PF-CARD-3', status: 'CONVERTED' });
+    await Proforma.create({ ...base, number: 'PF-CARD-4', status: 'CANCELLED' });
+    const b = (await dashQ('')).body.data;
+    assert.equal(b.needsAttention.proformaDraftsAwaitingConversion, 2);
+  });
+});

@@ -4,6 +4,7 @@ const Invoice = require('../invoices/invoice');
 const InvoiceItem = require('../invoices/invoiceItems');
 const { getDashboardSummary } = require('./dashboard.service');
 const Container = require('../container/containers');
+const Proforma = require('../proformas/proforma');
 
 const { loadLowStock } = require('../settings/settings.service');
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -11,15 +12,59 @@ const r2 = (n) => Math.round((n || 0) * 100) / 100;
 const pad = (n) => String(n).padStart(2, '0');
 const dayKey = (d) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
 const monthKey = (d) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}`;
+const hourKey = (d) => `${dayKey(d)}T${pad(d.getUTCHours())}`;
+const DAY_MS = 86400000;
 
-// period -> { from, to, buckets[] , prevFrom }
-function buildPeriod(period) {
+// A date the page sent as yyyy-mm-dd, as midnight UTC of that day. Anything else is not a date.
+function parseDay(v) {
+  const s = String(v || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  const d = new Date(`${s}T00:00:00.000Z`);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+// period -> { from, to, buckets[] , prevFrom } ; a custom from/to wins over the period.
+function buildPeriod(period, custom) {
   const now = new Date();
   const todayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
   const buckets = [];
   let from;
+  let to;
   let unit = 'month';
-  if (period === '7D' || period === '1M') {
+
+  if (custom && (custom.from || custom.to)) {
+    // The page's "Custom range": both ends are calendar days, and the end day is included whole.
+    if (!custom.from || !custom.to) return { error: 'A custom range needs both from and to (yyyy-mm-dd).' };
+    const startDay = parseDay(custom.from);
+    const endDay = parseDay(custom.to);
+    if (!startDay || !endDay) return { error: 'A custom range needs from and to as yyyy-mm-dd.' };
+    from = startDay;
+    to = new Date(endDay.getTime() + DAY_MS - 1);
+    if (to < from) return { error: 'The range ends before it starts.' };
+    const days = Math.round((to.getTime() - from.getTime() + 1) / DAY_MS);
+    if (days <= 31) {
+      unit = 'day';
+      for (let i = 0; i < days; i++) {
+        const d = new Date(from.getTime() + i * DAY_MS);
+        buckets.push({ key: dayKey(d), label: `${d.getUTCDate()}/${d.getUTCMonth() + 1}` });
+      }
+    } else {
+      const last = new Date(Date.UTC(endDay.getUTCFullYear(), endDay.getUTCMonth(), 1));
+      for (let d = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), 1)); d <= last; d = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1))) {
+        buckets.push({ key: monthKey(d), label: MONTHS[d.getUTCMonth()] });
+      }
+    }
+    const span = to.getTime() - from.getTime() + 1;
+    return { from, to, prevFrom: new Date(from.getTime() - span), unit, buckets };
+  }
+
+  if (period === 'TODAY') {
+    // One day, hour by hour, so the page's Today tab still has a chart.
+    unit = 'hour';
+    from = todayUtc;
+    to = new Date(todayUtc.getTime() + DAY_MS - 1);
+    for (let h = 0; h < 24; h++) buckets.push({ key: `${dayKey(todayUtc)}T${pad(h)}`, label: `${pad(h)}:00` });
+  } else if (period === '7D' || period === '1M') {
     unit = 'day';
     const n = period === '7D' ? 7 : 30;
     from = new Date(todayUtc.getTime() - (n - 1) * 86400000);
@@ -35,7 +80,7 @@ function buildPeriod(period) {
       buckets.push({ key: monthKey(d), label: MONTHS[d.getUTCMonth()] });
     }
   }
-  const to = new Date(todayUtc.getTime() + 86400000 - 1);
+  to = to || new Date(todayUtc.getTime() + DAY_MS - 1);
   const span = to.getTime() - from.getTime() + 1;
   const prevFrom = new Date(from.getTime() - span);
   return { from, to, prevFrom, unit, buckets };
@@ -52,15 +97,20 @@ function pctChange(cur, prev) {
 
 const INV_STATUS = { PAID: 'Paid', PARTIAL: 'Partial', UNPAID: 'Unpaid' };
 
-// GET /api/dashboard?period=7D|1M|3M|6M|1Y   (default 6M)
+// GET /api/dashboard?period=TODAY|7D|1M|3M|6M|1Y   (default 6M), or ?from=&to= for a custom range
 async function overview(req, res, next) {
   try {
-    const period = ['7D', '1M', '3M', '6M', '1Y'].includes(String(req.query.period).toUpperCase())
-      ? String(req.query.period).toUpperCase() : '6M';
-    const { from, to, prevFrom, unit, buckets } = buildPeriod(period);
+    const hasCustom = Boolean((req.query && req.query.from) || (req.query && req.query.to));
+    const period = hasCustom
+      ? 'CUSTOM'
+      : (['TODAY', '7D', '1M', '3M', '6M', '1Y'].includes(String(req.query.period).toUpperCase())
+        ? String(req.query.period).toUpperCase() : '6M');
+    const built = buildPeriod(period, hasCustom ? { from: req.query.from, to: req.query.to } : null);
+    if (built.error) return res.status(400).json({ success: false, message: built.error });
+    const { from, to, prevFrom, unit, buckets } = built;
 
     const live = { status: { $ne: 'CANCELLED' } };
-    const [periodInv, prevInv, pendingInv, customersActive, products, recent, containersAwaiting] = await Promise.all([
+    const [periodInv, prevInv, pendingInv, customersActive, products, recent, containersAwaiting, proformaDrafts] = await Promise.all([
       Invoice.find({ ...live, date: { $gte: from, $lte: to } }).select('totals date').lean(),
       Invoice.find({ ...live, date: { $gte: prevFrom, $lt: from } }).select('totals').lean(),
       Invoice.find({ status: { $in: ['UNPAID', 'PARTIAL'] } }).select('remainingAmount').lean(),
@@ -69,6 +119,8 @@ async function overview(req, res, next) {
       Invoice.find({ status: { $ne: 'CANCELLED' } }).sort({ date: -1, createdAt: -1 }).limit(5).lean(),
       // the design's "containers awaiting receipt": on the water, at the port, or cleared but not yet received
       Container.countDocuments({ status: { $in: ['IN_TRANSIT', 'AT_PORT', 'CLEARED'] } }),
+      // proformas are not approved in this system: a draft is a quote still waiting to be turned into an invoice
+      Proforma.countDocuments({ status: 'DRAFT' }),
     ]);
 
     // stat cards
@@ -86,7 +138,8 @@ async function overview(req, res, next) {
     // chart
     const map = new Map(buckets.map((b) => [b.key, { label: b.label, key: b.key, usd: 0, kz: 0 }]));
     for (const inv of periodInv) {
-      const k = unit === 'day' ? dayKey(new Date(inv.date)) : monthKey(new Date(inv.date));
+      const at = new Date(inv.date);
+      const k = unit === 'hour' ? hourKey(at) : unit === 'day' ? dayKey(at) : monthKey(at);
       const b = map.get(k);
       if (b) { b.usd += inv.totals?.usd || 0; b.kz += inv.totals?.kz || 0; }
     }
@@ -135,6 +188,7 @@ async function overview(req, res, next) {
       success: true,
       data: {
         period,
+        range: { from: from.toISOString(), to: to.toISOString() },
         stats: {
           totalRevenue: { usd: r2(rev.usd), kz: r2(rev.kz), changePct: pctChange(rev.usd, prevRev.usd) },
           activeCustomers: {
@@ -148,6 +202,7 @@ async function overview(req, res, next) {
         needsAttention: {
           containersAwaitingReceipt: containersAwaiting,
           itemsBelowMinimumStock: lowStock,
+          proformaDraftsAwaitingConversion: proformaDrafts,
         },
         chart,
         topProducts,
