@@ -23,6 +23,8 @@ const refundSchema = new mongoose.Schema(
 const returnDraftSchema = new mongoose.Schema(
   {
     invoiceId: { type: mongoose.Schema.Types.ObjectId, ref: 'Invoice', default: null },
+    // null = the invoice's warehouse when it has one, else the main warehouse.
+    warehouseId: { type: mongoose.Schema.Types.ObjectId, ref: 'Warehouse', default: null },
     customerId: { type: mongoose.Schema.Types.ObjectId, ref: 'Customer', default: null },
     priceList: { type: String, default: null },
     items: { type: [itemSchema], default: [] },

@@ -471,6 +471,7 @@ async function cancelReturnInvoice({ returnId, reason = '', performedBy = null, 
                     reason: `${note} (return ${ret.number} cancelled)`,
                     allowInactiveProduct: true,
                     warehouseId: ret.warehouseId || null,
+                    allowInactiveWarehouse: true,
                     performedBy,
                     date,
                 }, session);

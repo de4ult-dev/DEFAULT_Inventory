@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const ReturnInvoice = require('./returnInvoice');
 const { createReturnInvoice, cancelReturnInvoice } = require('./returns.service');
 const ReturnDraft = require('./returnDraft');
+const Warehouse = require('../warehouses/warehouse');
 const Invoice = require('../invoices/invoice');
 const Customer = require('../customers/customer');
 const Product = require('../inventory/product');
@@ -138,6 +139,9 @@ async function cancel(req, res, next) {
 
 // ---- Drafts: saved returns that are not posted yet ----
 async function cleanDraft(b, user) {
+  if (b.warehouseId && !validId(b.warehouseId)) throw httpErr(400, 'Invalid warehouseId.');
+  if (b.warehouseId && !(await Warehouse.exists({ _id: b.warehouseId }))) throw httpErr(404, 'Warehouse not found.');
+  if (b.warehouseId) await assertWarehouseAccessOrDefault(user, b.warehouseId);
   if (b.invoiceId && !validId(b.invoiceId)) throw httpErr(400, 'Invalid invoiceId.');
   if (b.customerId && !validId(b.customerId)) throw httpErr(400, 'Invalid customerId.');
   if (!Array.isArray(b.items) || b.items.length === 0) throw httpErr(400, 'A draft needs at least one item.');
@@ -170,11 +174,12 @@ async function cleanDraft(b, user) {
     if (isNaN(new Date(b.date))) throw httpErr(400, 'Invalid date.');
     date = new Date(b.date);
   }
-  return { invoiceId: b.invoiceId || null, customerId: b.customerId || null, priceList: b.priceList || null, items, refunds, reason: String(b.reason || ''), date };
+  return { warehouseId: b.warehouseId || null, invoiceId: b.invoiceId || null, customerId: b.customerId || null, priceList: b.priceList || null, items, refunds, reason: String(b.reason || ''), date };
 }
 
 const draftDto = (d) => ({
   ...baseDto(d),
+  warehouseId: d.warehouseId ? String(d.warehouseId) : null,
   invoiceId: d.invoiceId ? String(d.invoiceId) : null,
   customerId: d.customerId ? String(d.customerId) : null,
   date: day(d.date) || null,
@@ -191,7 +196,9 @@ const drafts = makeDraftHandlers({
   // body: { date? }. Posting runs the normal return service, with all its checks.
   async post(d, body, user) {
     const date = body.date && !isNaN(new Date(body.date)) ? new Date(body.date) : (d.date || new Date());
+    if (d.warehouseId) await assertWarehouseAccessOrDefault(user, d.warehouseId);
     const out = await createReturnInvoice({
+      warehouseId: d.warehouseId ? String(d.warehouseId) : null,
       invoiceId: d.invoiceId ? String(d.invoiceId) : null,
       customerId: d.customerId ? String(d.customerId) : null,
       priceList: d.priceList,

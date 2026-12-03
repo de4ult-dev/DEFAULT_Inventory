@@ -7,6 +7,7 @@ const { createInvoice, cancelInvoice } = require('./invoice.service');
 const ReturnInvoice = require('../returns/returnInvoice');
 const { getReturnedQtyByProduct } = require('../returns/returns.service');
 const InvoiceDraft = require('./invoiceDraft');
+const Warehouse = require('../warehouses/warehouse');
 const Customer = require('../customers/customer');
 const Product = require('../inventory/product');
 const { canOverridePrice } = require('../../shared/utils/pricePermission');
@@ -211,6 +212,9 @@ async function cancel(req, res, next) {
 
 // ---- Drafts: saved invoices that are not posted yet ----
 async function cleanDraft(b, user) {
+  if (b.warehouseId && !validId(b.warehouseId)) throw httpErr(400, 'Invalid warehouseId.');
+  if (b.warehouseId && !(await Warehouse.exists({ _id: b.warehouseId }))) throw httpErr(404, 'Warehouse not found.');
+  await assertWarehouseAccessOrDefault(user, b.warehouseId || null);
   if (b.customerId && !validId(b.customerId)) throw httpErr(400, 'Invalid customerId.');
   if (!Array.isArray(b.items) || b.items.length === 0) throw httpErr(400, 'A draft needs at least one item.');
   const type = String(b.type || 'CASH').toUpperCase();
@@ -232,7 +236,7 @@ async function cleanDraft(b, user) {
     if (hasPrice && !(Number(it.unitPrice) >= 0)) throw httpErr(400, 'unitPrice cannot be negative.');
     items.push({ productId: it.productId, quantity: Number(it.quantity), unitPrice: hasPrice ? Number(it.unitPrice) : null });
   }
-  const out = { customerId: b.customerId || null, type, priceList: b.priceList || null, items, notes: String(b.notes || '') };
+  const out = { warehouseId: b.warehouseId || null, customerId: b.customerId || null, type, priceList: b.priceList || null, items, notes: String(b.notes || '') };
   for (const k of ['date', 'dueDate']) {
     if (b[k] === undefined || b[k] === null || b[k] === '') { out[k] = null; continue; }
     if (isNaN(new Date(b[k]))) throw httpErr(400, `Invalid ${k}.`);
@@ -244,6 +248,7 @@ async function cleanDraft(b, user) {
 
 const draftDto = (d) => ({
   ...baseDto(d),
+  warehouseId: d.warehouseId ? String(d.warehouseId) : null,
   customerId: d.customerId ? String(d.customerId) : null,
   type: d.type,
   priceList: d.priceList || null,
@@ -264,7 +269,9 @@ const drafts = makeDraftHandlers({
     for (const p of payments) if (!p || !validId(p.cashboxId)) throw httpErr(400, 'Each payment needs a valid cashboxId.');
     const date = body.date && !isNaN(new Date(body.date)) ? new Date(body.date) : (d.date || new Date());
     const dueDate = body.dueDate && !isNaN(new Date(body.dueDate)) ? new Date(body.dueDate) : (d.dueDate || null);
+    await assertWarehouseAccessOrDefault(user, d.warehouseId || null);
     const out = await createInvoice({
+      warehouseId: d.warehouseId || null,
       customerId: d.customerId ? String(d.customerId) : null,
       isWalkIn: !d.customerId,
       type: d.type,

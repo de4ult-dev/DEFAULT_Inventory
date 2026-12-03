@@ -568,6 +568,7 @@ async function cancelInvoice({ invoiceId, reason = '', performedBy = null, date 
                 referenceNumber: inv.number,
                 reason: `${note} (invoice ${inv.number} cancelled)`,
                 warehouseId: inv.warehouseId || null,
+                allowInactiveWarehouse: true,
                 performedBy,
                 date,
             }, session);

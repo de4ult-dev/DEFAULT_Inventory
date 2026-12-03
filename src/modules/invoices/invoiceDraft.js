@@ -14,6 +14,7 @@ const itemSchema = new mongoose.Schema(
 const invoiceDraftSchema = new mongoose.Schema(
   {
     customerId: { type: mongoose.Schema.Types.ObjectId, ref: 'Customer', default: null },
+    warehouseId: { type: mongoose.Schema.Types.ObjectId, ref: 'Warehouse', default: null },
     type: { type: String, enum: ['CASH', 'CREDIT', 'WHOLESALE', 'MIXED'], default: 'CASH' },
     priceList: { type: String, default: null },
     items: { type: [itemSchema], default: [] },
