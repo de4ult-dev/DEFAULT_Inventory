@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const Notification = require('./notification');
+const { refreshAlerts } = require('./alerts.service');
 
 const fail = (res, code, message) => res.status(code).json({ success: false, message });
 const validId = (id) => mongoose.Types.ObjectId.isValid(id);
@@ -58,4 +59,12 @@ async function markAllRead(req, res, next) {
   } catch (e) { next(e); }
 }
 
-module.exports = { list, unreadCount, markRead, markAllRead };
+// POST /api/notifications/refresh  (checks low stock, credit limits and overdue invoices; safe to repeat)
+async function refresh(req, res, next) {
+  try {
+    const created = await refreshAlerts();
+    res.json({ success: true, data: { created } });
+  } catch (e) { next(e); }
+}
+
+module.exports = { refresh, list, unreadCount, markRead, markAllRead };
