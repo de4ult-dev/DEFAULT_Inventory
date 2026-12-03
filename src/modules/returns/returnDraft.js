@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 
-// A saved, not yet posted return. No number, no stock, balance or cashbox effect.
+// A saved, not yet posted return. It carries its return number from the moment it is saved, so the returns list
+// can show it beside posted ones, but it has no stock, balance or cashbox effect until it is posted.
 const itemSchema = new mongoose.Schema(
   {
     productId: { type: mongoose.Schema.Types.ObjectId, ref: 'Product', required: true },
@@ -22,6 +23,8 @@ const refundSchema = new mongoose.Schema(
 
 const returnDraftSchema = new mongoose.Schema(
   {
+    // The return number this draft will keep when it is posted: one number per return, never two.
+    number: { type: String, default: null, index: true },
     invoiceId: { type: mongoose.Schema.Types.ObjectId, ref: 'Invoice', default: null },
     // null = the invoice's warehouse when it has one, else the main warehouse.
     warehouseId: { type: mongoose.Schema.Types.ObjectId, ref: 'Warehouse', default: null },

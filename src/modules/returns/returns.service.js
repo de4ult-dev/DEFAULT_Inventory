@@ -149,6 +149,8 @@ async function createReturnInvoice({
     date = new Date(),
     userRole = null,
     warehouseId = null,
+    // A draft brings the number it was given when it was saved, so a posted return keeps that number.
+    number = null,
 }) {
     if (!Array.isArray(items) || items.length === 0) {
         const err = new Error('Return invoice must contain at least one item.');
@@ -191,7 +193,7 @@ async function createReturnInvoice({
         }
 
         const effectivePriceList = priceList || customer?.type || 'CASH';
-        const returnNumber = await getNextSequence('RETURN', 'RET', session);
+        const returnNumber = number || await getNextSequence('RETURN', 'RET', session);
 
         let totalsUsd = toDecimal(0);
         let totalsKz = toDecimal(0);

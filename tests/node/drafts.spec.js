@@ -166,3 +166,32 @@ describe('return drafts and cancelling a return', () => {
     assert.equal((await api(mgr).post(`/api/invoices/${i3.id}/cancel`).send({})).status, 200);
   });
 });
+
+describe('a return draft is numbered from the moment it is saved', () => {
+  it('the list shows it as a draft with its number, and posting keeps that number', async () => {
+    const c = await seed.customer(admin, { type: 'CREDIT' });
+    const p = await seed.product(admin, { openingStock: 5, prices: { cash: 5, credit: 6, wholesale: 4 } });
+    const inv = (await api(sales).post('/api/invoices').send({
+      customerId: c.id, type: 'CREDIT', items: [{ productId: p.id, quantity: 2 }] })).body.data;
+    const d = (await api(sales).post('/api/returns/drafts').send({
+      invoiceId: inv.id, items: [{ productId: p.id, quantity: 1 }] })).body.data;
+    assert.match(String(d.number), /^RET-\d{6}$/);
+
+    const list = (await api(admin).get('/api/returns')).body.data;
+    const row = list.find((x) => x.id === d.id);
+    assert.ok(row, 'the draft is in the returns list');
+    assert.equal(row.status, 'DRAFT');
+    assert.equal(row.number, d.number);
+    assert.deepEqual(row.total, { usd: 0, kz: 0 });
+    assert.equal(row.itemsCount, 1);
+    assert.equal((await api(admin).get('/api/returns?status=draft')).body.data.some((x) => x.id === d.id), true);
+    assert.equal((await api(admin).get('/api/returns?status=posted')).body.data.some((x) => x.id === d.id), false);
+
+    const posted = await api(sales).post(`/api/returns/drafts/${d.id}/post`).send({});
+    assert.equal(posted.status, 201, JSON.stringify(posted.body));
+    assert.equal(posted.body.data.number, d.number, 'posting keeps the draft number');
+    assert.equal((await api(admin).get('/api/returns?status=draft')).body.data.some((x) => x.id === d.id), false);
+    const after = (await api(admin).get('/api/returns?status=posted')).body.data.find((x) => x.id === posted.body.data.id);
+    assert.equal(after.number, d.number);
+  });
+});

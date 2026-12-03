@@ -1,7 +1,9 @@
 // Shared handlers for "save as draft" documents (sales invoices, returns).
-// A draft is stored apart from the real document: it has no number, no stock effect, no balance
-// effect and no cashbox effect, and no report or statement can see it. It is numbered only when posted
-// (by the normal create service, so every normal rule and check applies at that moment).
+// A draft is stored apart from the real document: no stock effect, no balance effect and no cashbox
+// effect, and no report or statement can see it. Posting runs the normal create service, so every normal
+// rule and check applies at that moment.
+// A module that numbers its drafts (returns do, so the list can show a draft with its number) passes
+// nextNumber; the number is taken once, when the draft is saved, and the posted document keeps it.
 const mongoose = require('mongoose');
 
 const fail = (res, code, message) => res.status(code).json({ success: false, message });
@@ -15,6 +17,7 @@ const day = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '');
  *   clean(body, user) -> fields  // validates and returns the stored fields; throws { statusCode, message }
  *   toDto(doc),                  // draft as the API shows it
  *   post(draft, body, user) -> { documentId, document }   // creates the real document
+ *   nextNumber() -> string       // optional: number the draft when it is saved
  * }
  */
 function makeDraftHandlers(cfg) {
@@ -42,7 +45,9 @@ function makeDraftHandlers(cfg) {
 
   const create = wrap(async (req, res) => {
     const fields = await cfg.clean(req.body || {}, req.user);
-    const d = await Model.create({ ...fields, status: 'DRAFT', createdBy: req.user._id, updatedBy: req.user._id });
+    // A numbered draft takes its number here, once, and keeps it through posting.
+    const number = cfg.nextNumber ? await cfg.nextNumber() : null;
+    const d = await Model.create({ ...fields, ...(number ? { number } : {}), status: 'DRAFT', createdBy: req.user._id, updatedBy: req.user._id });
     res.status(201).json({ success: true, data: cfg.toDto(d.toObject()) });
   });
 

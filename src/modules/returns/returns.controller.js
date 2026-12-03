@@ -10,6 +10,7 @@ const Cashbox = require('../treasury/cashbox');
 const { assertWarehouseAccessOrDefault } = require('../warehouses/warehouses.core');
 const { canOverridePrice } = require('../../shared/utils/pricePermission');
 const { makeDraftHandlers, baseDto, httpErr } = require('../../shared/utils/drafts');
+const { getNextSequence } = require('../../shared/services/sequence.service');
 
 const fail = (res, code, message) => res.status(code).json({ success: false, message });
 const validId = (id) => mongoose.Types.ObjectId.isValid(id);
@@ -47,6 +48,54 @@ function toDto(r, withItems = false) {
   return dto;
 }
 
+// The saved drafts that belong in the returns list beside the posted returns: same period, same search,
+// never one that is posted or thrown away. A draft carries no money yet, so its totals read zero.
+async function draftsForList(q, st, search, from, to) {
+  if (st === 'POSTED' || st === 'CANCELLED') return [];
+  const dq = { status: 'DRAFT' };
+  if (q.customerId) dq.customerId = q.customerId;
+  if (q.invoiceId) dq.invoiceId = q.invoiceId;
+  const rows = await ReturnDraft.find(dq).sort({ updatedAt: -1 }).lean();
+  if (!rows.length) return [];
+  const ids = [...new Set(rows.map((r) => (r.customerId ? String(r.customerId) : '')).filter(Boolean))];
+  const customers = ids.length ? await Customer.find({ _id: { $in: ids } }).select('name').lean() : [];
+  const nameById = {};
+  for (const c of customers) nameById[String(c._id)] = c.name;
+  const rx = search ? new RegExp(esc(search), 'i') : null;
+  const fromT = from && !isNaN(new Date(from)) ? new Date(from).getTime() : null;
+  const toT = to && !isNaN(new Date(to)) ? new Date(to).getTime() : null;
+  const out = [];
+  for (const d of rows) {
+    const when = d.date || d.createdAt;
+    const t = when ? new Date(when).getTime() : 0;
+    if (fromT !== null && t < fromT) continue;
+    if (toT !== null && t > toT) continue;
+    const customer = d.customerId ? (nameById[String(d.customerId)] || '') : '';
+    if (rx && !(rx.test(d.number || '') || (customer && rx.test(customer)))) continue;
+    out.push({
+      id: String(d._id),
+      number: d.number || null,
+      isDraft: true,
+      warehouseId: d.warehouseId ? String(d.warehouseId) : null,
+      invoiceId: d.invoiceId ? String(d.invoiceId) : null,
+      invoiceNumber: '',
+      customerId: d.customerId ? String(d.customerId) : null,
+      customer: d.customerId ? customer : 'Walk-in Customer',
+      walkIn: !d.customerId,
+      date: day(when),
+      total: { usd: 0, kz: 0 },
+      refunded: { usd: 0, kz: 0 },
+      credited: { usd: 0, kz: 0 },
+      reason: d.reason || '',
+      status: 'DRAFT',
+      cancelReason: '',
+      cancelledAt: null,
+      itemsCount: (d.items || []).length,
+    });
+  }
+  return out;
+}
+
 // GET /api/returns?search=&customerId=&invoiceId=&from=&to=
 async function list(req, res, next) {
   try {
@@ -55,6 +104,8 @@ async function list(req, res, next) {
     const st = String(status || '').toUpperCase();
     if (st === 'POSTED') q.status = { $ne: 'CANCELLED' };
     if (st === 'CANCELLED') q.status = 'CANCELLED';
+    // No posted return has the status DRAFT, so this leaves only the saved drafts in the answer.
+    if (st === 'DRAFT') q.status = 'DRAFT';
     if (customerId && validId(customerId)) q.customerId = customerId;
     if (invoiceId && validId(invoiceId)) q.invoiceId = invoiceId;
     if (from || to) {
@@ -67,7 +118,11 @@ async function list(req, res, next) {
       q.$or = [{ number: rx }, { customerNameSnapshot: rx }, { invoiceNumber: rx }];
     }
     const rows = await ReturnInvoice.find(q).sort({ date: -1, createdAt: -1 }).lean();
-    res.json({ success: true, total: rows.length, data: rows.map((r) => toDto(r)) });
+    // A saved draft is a return in the making and the list shows it with its number and the status Draft.
+    // It still has no stock, balance or cashbox effect; only posting does that.
+    const drafts = await draftsForList(q, st, search, from, to);
+    const all = [...rows.map((r) => toDto(r)), ...drafts].sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    res.json({ success: true, total: all.length, data: all });
   } catch (e) { next(e); }
 }
 
@@ -179,6 +234,7 @@ async function cleanDraft(b, user) {
 
 const draftDto = (d) => ({
   ...baseDto(d),
+  number: d.number || null,
   warehouseId: d.warehouseId ? String(d.warehouseId) : null,
   invoiceId: d.invoiceId ? String(d.invoiceId) : null,
   customerId: d.customerId ? String(d.customerId) : null,
@@ -193,6 +249,8 @@ const drafts = makeDraftHandlers({
   label: 'Return',
   clean: cleanDraft,
   toDto: draftDto,
+  // A return is numbered when the draft is saved, so the list can show it as a draft with its number.
+  nextNumber: () => getNextSequence('RETURN', 'RET'),
   // body: { date? }. Posting runs the normal return service, with all its checks.
   async post(d, body, user) {
     const date = body.date && !isNaN(new Date(body.date)) ? new Date(body.date) : (d.date || new Date());
@@ -208,6 +266,7 @@ const drafts = makeDraftHandlers({
       performedBy: user._id,
       date,
       userRole: user.role,
+      number: d.number || null,
     });
     return { documentId: out.returnInvoice._id, document: toDto(out.returnInvoice, true) };
   },
