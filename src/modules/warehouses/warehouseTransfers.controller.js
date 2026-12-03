@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const WarehouseTransfer = require('./warehouseTransfer');
 const svc = require('./warehouseTransfers.service');
+const { notifyRoles } = require('../notifications/notifications.service');
 const { ensureDefault, blockedIds, canUseWarehouse, assertWarehouseAccessOrDefault } = require('./warehouses.core');
 
 const fail = (res, code, message) => res.status(code).json({ success: false, message });
@@ -64,6 +65,11 @@ async function create(req, res, next) {
       fromWarehouseId: b.fromWarehouseId, toWarehouseId: b.toWarehouseId, items: b.items, notes: String(b.notes || ''),
       performedBy: req.user._id,
     });
+    await notifyRoles({
+      roles: ['WAREHOUSE', 'MANAGER', 'SUPER_ADMIN'], type: 'TRANSFER_INCOMING', title: `Transfer ${transfer.number} is on its way`,
+      entityType: 'WarehouseTransfer', entityId: transfer._id, warehouseIds: [transfer.fromWarehouseId || null, transfer.toWarehouseId || null],
+      exceptUserId: req.user._id, dedupeKey: `TRANSFER_INCOMING:${transfer._id}`,
+    });
     res.status(201).json({ success: true, data: toDto(transfer) });
   } catch (e) { fix(e, res, next); }
 }
@@ -85,6 +91,13 @@ async function receive(req, res, next) {
     if (!(await guard(req, res))) return;
     const b = req.body || {};
     const { transfer } = await svc.receiveTransfer({ transferId: req.params.id, items: b.items, notes: String(b.notes || ''), performedBy: req.user._id });
+    if (transfer.status === 'RECEIVED_WITH_DIFFERENCES') {
+      await notifyRoles({
+        roles: ['MANAGER', 'SUPER_ADMIN'], type: 'TRANSFER_DIFFERENCE', title: `Transfer ${transfer.number} was received short: difference under review`,
+        entityType: 'WarehouseTransfer', entityId: transfer._id, warehouseIds: [transfer.fromWarehouseId || null, transfer.toWarehouseId || null],
+        exceptUserId: req.user._id, dedupeKey: `TRANSFER_DIFFERENCE:${transfer._id}`,
+      });
+    }
     res.json({ success: true, data: toDto(transfer) });
   } catch (e) { fix(e, res, next); }
 }
