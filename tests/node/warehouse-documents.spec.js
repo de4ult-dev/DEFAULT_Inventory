@@ -24,97 +24,60 @@ const inW = async (w) => {
 };
 const inv = (token, extra = {}) => api(token).post('/api/invoices').send({ customerId: cust.id, type: 'CREDIT', items: [{ productId: prod.id, quantity: 2 }], ...extra });
 
+// Every check is relative to what the warehouse held just before, so one test cannot break the next.
 describe('warehouse on invoices and returns', () => {
+  let from2;
   it('no warehouse = main warehouse, as before', async () => {
+    const m0 = await inW(def); const w0 = await inW(w2);
     const r = await inv(sales);
     assert.equal(r.status, 201, JSON.stringify(r.body));
     assert.equal(r.body.data.warehouseId, null);
-    assert.equal(await inW(def), 8);
-    assert.equal(await inW(w2), 6);
+    assert.equal(await inW(def), m0 - 2);
+    assert.equal(await inW(w2), w0);
   });
   it('an invoice can sell from another warehouse; it cannot oversell it', async () => {
-    const before = await inW(w2);
-    const over = await inv(sales, { warehouseId: w2.id, items: [{ productId: prod.id, quantity: 7 }] });
+    const w0 = await inW(w2); const t0 = await total();
+    assert.ok(w0 >= 3, `warehouse holds ${w0}`);
+    const over = await inv(sales, { warehouseId: w2.id, items: [{ productId: prod.id, quantity: w0 + 1 }] });
     assert.equal(over.status, 400, JSON.stringify(over.body));
-    assert.equal(await inW(w2), before, 'a refused invoice must leave the warehouse untouched');
-    assert.equal(before, 6, 'warehouse stock before selling');
-    const r = await inv(sales, { warehouseId: w2.id, items: [{ productId: prod.id, quantity: 4 }] });
+    assert.equal(await inW(w2), w0, 'a refused invoice leaves the warehouse untouched');
+    const r = await inv(sales, { warehouseId: w2.id, items: [{ productId: prod.id, quantity: 3 }] });
     assert.equal(r.status, 201, JSON.stringify(r.body));
     assert.equal(r.body.data.warehouseId, w2.id);
-    assert.equal(await inW(w2), 2);
-    assert.equal(await total(), 10);
+    from2 = r.body.data;
+    assert.equal(await inW(w2), w0 - 3);
+    assert.equal(await total(), t0 - 3);
   });
-  it('a bad or blocked warehouse is refused', async () => {
+  it('a bad warehouse is refused', async () => {
     assert.equal((await inv(sales, { warehouseId: '64b000000000000000000000' })).status, 404);
     assert.equal((await inv(sales, { warehouseId: 'x' })).status, 400);
   });
   it('a return goes back to the invoice warehouse unless another is named', async () => {
-    const list = (await api(admin).get('/api/invoices')).body.data;
-    const from2 = list.find((i) => i.warehouseId === w2.id);
+    const w0 = await inW(w2); const m0 = await inW(def);
     const r = await api(sales).post('/api/returns').send({ invoiceId: from2.id, items: [{ productId: prod.id, quantity: 1 }] });
     assert.equal(r.status, 201, JSON.stringify(r.body));
     assert.equal(r.body.data.warehouseId, w2.id);
-    assert.equal(await inW(w2), 3);
+    assert.equal(await inW(w2), w0 + 1);
     const r2 = await api(sales).post('/api/returns').send({ invoiceId: from2.id, warehouseId: def.id, items: [{ productId: prod.id, quantity: 1 }] });
     assert.equal(r2.status, 201, JSON.stringify(r2.body));
     assert.equal(r2.body.data.warehouseId, null);
-    assert.equal(await inW(w2), 3);
-    assert.equal(await inW(def), 9);
+    assert.equal(await inW(w2), w0 + 1);
+    assert.equal(await inW(def), m0 + 1);
   });
   it('cancelling a return takes the goods out of the warehouse they went into', async () => {
-    const rets = (await api(admin).get('/api/returns')).body.data;
+    const rets = (await api(admin).get(`/api/returns?search=${from2.number}`)).body.data;
     const toW2 = rets.find((x) => x.warehouseId === w2.id);
+    const w0 = await inW(w2);
     const c = await api(admin).post(`/api/returns/${toW2.id}/cancel`).send({ reason: 'test' });
     assert.equal(c.status, 200, JSON.stringify(c.body));
-    assert.equal(await inW(w2), 2);
+    assert.equal(await inW(w2), w0 - 1);
   });
   it('cancelling an invoice puts the stock back where it came from', async () => {
     const made = await inv(sales, { warehouseId: w2.id, items: [{ productId: prod.id, quantity: 1 }] });
-    assert.equal(await inW(w2), 1);
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    const w0 = await inW(w2);
     const c = await api(admin).post(`/api/invoices/${made.body.data.id}/cancel`).send({ reason: 'test' });
     assert.equal(c.status, 200, JSON.stringify(c.body));
-    assert.equal(await inW(w2), 2);
-  });
-  it('an invoice can sell from another warehouse; it cannot oversell it', async () => {
-    const before = await inW(w2);
-    const over = await inv(sales, { warehouseId: w2.id, items: [{ productId: prod.id, quantity: 7 }] });
-    assert.equal(over.status, 400, JSON.stringify(over.body));
-    assert.equal(await inW(w2), before, 'a refused invoice must leave the warehouse untouched');
-    assert.equal(before, 6, 'warehouse stock before selling');
-    const r = await inv(sales, { warehouseId: w2.id, items: [{ productId: prod.id, quantity: 4 }] });
-    assert.equal(r.status, 201, JSON.stringify(r.body));
-    assert.equal(r.body.data.warehouseId, w2.id);
-    assert.equal(await inW(w2), 2);
-    assert.equal(await total(), 10);
-  });
-  it('a bad or blocked warehouse is refused', async () => {
-    assert.equal((await inv(sales, { warehouseId: '64b000000000000000000000' })).status, 404);
-    assert.equal((await inv(sales, { warehouseId: 'x' })).status, 400);
-  });
-  it('a return goes back to the invoice warehouse unless another is named', async () => {
-    const list = (await api(admin).get('/api/invoices')).body.data;
-    const from2 = list.find((i) => i.warehouseId === w2.id);
-    const r = await api(sales).post('/api/returns').send({ invoiceId: from2.id, items: [{ productId: prod.id, quantity: 1 }] });
-    assert.equal(r.status, 201, JSON.stringify(r.body));
-    assert.equal(r.body.data.warehouseId, w2.id);
-    assert.equal(await inW(w2), 3);
-    const r2 = await api(sales).post('/api/returns').send({ invoiceId: from2.id, warehouseId: def.id, items: [{ productId: prod.id, quantity: 1 }] });
-    assert.equal(r2.status, 201, JSON.stringify(r2.body));
-    assert.equal(r2.body.data.warehouseId, null);
-    assert.equal(await inW(w2), 3);
-    assert.equal(await inW(def), 9);
-  });
-  it('cancelling a return takes the goods out of the warehouse they went into', async () => {
-    const rets = (await api(admin).get('/api/returns')).body.data;
-    const toW2 = rets.find((x) => x.warehouseId === w2.id);
-    const c = await api(admin).post(`/api/returns/${toW2.id}/cancel`).send({ reason: 'test' });
-    assert.equal(c.status, 200, JSON.stringify(c.body));
-    assert.equal(await inW(w2), 2);
-  });
-  it('cancelling an invoice puts the stock back where it came from', async () => {
-    const from2 = (await api(admin).get('/api/invoices')).body.data.find((i) => i.warehouseId === w2.id);
-    const c = await api(admin).post(`/api/invoices/${from2.id}/cancel`).send({ reason: 'test' });
-    assert.equal(c.status, 200, JSON.stringify(c.body));
-    assert.equal(await inW(w2), 6);
+    assert.equal(await inW(w2), w0 + 1);
   });
 });
