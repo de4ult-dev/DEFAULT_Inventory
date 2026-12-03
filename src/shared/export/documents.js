@@ -98,12 +98,14 @@ const exchange = make('exchanges', () => require('../../modules/exchanges/exchan
     ...(withCondition ? [{ key: 'condition', label: L('condition'), weight: 2 }] : []),
     { key: 'total', label: L('lineTotal'), weight: 2, align: 'end', kind: 'money' },
   ];
-  const row = (side, withCondition) => ({
-    name: `${side && side.skuSnapshot ? `${side.skuSnapshot}  ` : ''}${(side && side.nameSnapshot) || ''}`,
-    qty: (side && side.quantity) || 0,
-    price: money(side && side.unitCost, side && side.currency),
-    ...(withCondition ? { condition: side && side.stockBucket === 'DAMAGED' ? L('damaged') : L('backToStock') } : {}),
-    total: money(side && side.totalValue, side && side.currency),
+  // A line prints the price it is valued at, and its own total. An exchange made before unit prices existed
+  // falls back to its cost, so an old document prints as it always did.
+  const row = (line, withCondition) => ({
+    name: `${line && line.skuSnapshot ? `${line.skuSnapshot}  ` : ''}${(line && line.nameSnapshot) || ''}`,
+    qty: (line && line.quantity) || 0,
+    price: money(line && line.unitPrice !== null && line.unitPrice !== undefined ? line.unitPrice : line && line.unitCost, line && line.currency),
+    ...(withCondition ? { condition: line && line.stockBucket === 'DAMAGED' ? L('damaged') : L('backToStock') } : {}),
+    total: money(line && line.totalValue, line && line.currency),
   });
   const diff = d.difference || { takenBack: { usd: 0, kz: 0 }, given: { usd: 0, kz: 0 }, paidByCustomer: { usd: 0, kz: 0 } };
   return {
@@ -113,8 +115,8 @@ const exchange = make('exchanges', () => require('../../modules/exchanges/exchan
       [L('warehouse'), d.warehouse || ''], [L('createdBy'), d.createdBy || ''],
     ],
     tables: [
-      { heading: L('takenBack'), columns: columns(true), rows: [row(d.incoming, true)] },
-      { heading: L('given'), columns: columns(false), rows: [row(d.outgoing, false)] },
+      { heading: L('takenBack'), columns: columns(true), rows: (d.takenLines || [d.incoming]).map((l) => row(l, true)) },
+      { heading: L('given'), columns: columns(false), rows: (d.givenLines || [d.outgoing]).map((l) => row(l, false)) },
     ],
     // The difference per currency. USD and Kz are printed apart and never added together.
     totals: [

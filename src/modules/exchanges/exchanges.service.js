@@ -147,6 +147,34 @@ async function createProductExchange({
             session
         );
 
+        // Each line is valued at the product's price, the way the exchange screen prints it, and keeps its cost
+        // for the stock movement. The two sides are not forced to the same total.
+        const priceOf = (p) => (p && p.prices && Number.isFinite(Number(p.prices.cash)) ? Number(p.prices.cash) : 0);
+        const outPrice = priceOf(outProduct);
+        const inPrice = priceOf(inProduct);
+        const outLine = {
+            productId: outProduct._id,
+            skuSnapshot: outProduct.sku,
+            nameSnapshot: outProduct.name,
+            stockBucket: outBucket,
+            quantity: cleanOutQty,
+            unitCost: outUnitCost,
+            unitPrice: outPrice,
+            currency: outProduct.currency,
+            totalValue: mulMoney(cleanOutQty, outPrice, 2),
+        };
+        const inLine = {
+            productId: inProduct._id,
+            skuSnapshot: inProduct.sku,
+            nameSnapshot: inProduct.name,
+            stockBucket: inBucket,
+            quantity: cleanInQty,
+            unitCost: inUnitCost,
+            unitPrice: inPrice,
+            currency: inProduct.currency,
+            totalValue: mulMoney(cleanInQty, inPrice, 2),
+        };
+
         const [exchangeDoc] = await ProductExchange.create(
             [
                 {
@@ -155,26 +183,11 @@ async function createProductExchange({
                     warehouseId: wh.id,
                     customerId: customer ? customer._id : null,
                     customerNameSnapshot: customer ? customer.name : '',
-                    outgoing: {
-                        productId: outProduct._id,
-                        skuSnapshot: outProduct.sku,
-                        nameSnapshot: outProduct.name,
-                        stockBucket: outBucket,
-                        quantity: cleanOutQty,
-                        unitCost: outUnitCost,
-                        currency: outProduct.currency,
-                        totalValue: outTotalValue,
-                    },
-                    incoming: {
-                        productId: inProduct._id,
-                        skuSnapshot: inProduct.sku,
-                        nameSnapshot: inProduct.name,
-                        stockBucket: inBucket,
-                        quantity: cleanInQty,
-                        unitCost: inUnitCost,
-                        currency: inProduct.currency,
-                        totalValue: inTotalValue,
-                    },
+                    outgoing: outLine,
+                    incoming: inLine,
+                    // The single-line exchange is a one-line document: the same line list the multi-line path writes.
+                    outgoingLines: [outLine],
+                    incomingLines: [inLine],
                     exchangeRate: rateUsed,
                     settlement: settlementPlan,
                     reason,

@@ -46,10 +46,10 @@ describe('exchange detail: what the frame shows as cards', () => {
     const r = await api(admin).get(`/api/exchanges/${exUsd.id}`);
     assert.equal(r.status, 200);
     const d = r.body.data;
-    // Today both sides are valued at the value of the goods we give (8 x 30 = 240): the equal-value
-    // behaviour the built exchange has. 0058 replaces it with the frame's own unit prices per side.
-    assert.deepEqual(d.difference.takenBack, { usd: 240, kz: 0 });
-    assert.deepEqual(d.difference.given, { usd: 240, kz: 0 });
+    // Each side is valued at its own product price, the way the exchange screen shows it:
+    // 2 monitors at 125, 8 lamps at 45.
+    assert.deepEqual(d.difference.takenBack, { usd: 250, kz: 0 });
+    assert.deepEqual(d.difference.given, { usd: 360, kz: 0 });
     // The agreed difference is what the customer pays, in its own currency.
     assert.deepEqual(d.difference.paidByCustomer, { usd: 76.4, kz: 0 });
     assert.equal(d.cashboxEffect.cashbox, 'Exchange USD box');

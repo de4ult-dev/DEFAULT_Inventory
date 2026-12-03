@@ -16,6 +16,9 @@ const exchangeSideSchema = new mongoose.Schema(
         },
         quantity: { type: Number, required: true, min: 0 },
         unitCost: { type: Number, required: true, min: 0 },
+        // The price the line is valued at, as the exchange frame shows it. null on documents made before it existed,
+        // which keep their cost-based value.
+        unitPrice: { type: Number, default: null, min: 0 },
         currency: { type: String, enum: ['USD', 'Kz'], required: true },
         totalValue: { type: Number, required: true, min: 0 },
     },
@@ -47,14 +50,19 @@ const productExchangeSchema = new mongoose.Schema(
             trim: true,
             default: '',
         },
+        // One exchange can take back several products and give several in return. Documents made before lines
+        // existed carry a single outgoing and incoming side; they stay readable and are migrated by
+        // scripts/migrate-exchange-lines.js.
         outgoing: {
             type: exchangeSideSchema,
-            required: true,
+            required: false,
         },
         incoming: {
             type: exchangeSideSchema,
-            required: true,
+            required: false,
         },
+        outgoingLines: { type: [exchangeSideSchema], default: [] },
+        incomingLines: { type: [exchangeSideSchema], default: [] },
         exchangeRate: {
             type: Number,
             default: 1,

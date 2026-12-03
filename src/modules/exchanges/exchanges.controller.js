@@ -5,6 +5,7 @@ const Warehouse = require('../warehouses/warehouse');
 const Customer = require('../customers/customer');
 const Product = require('../inventory/product');
 const User = require('../users/user');
+const { linesOf, totalsOf } = require('./exchanges.lines');
 const { cleanSettlement } = require('./exchanges.settlement');
 const { makeDraftHandlers, baseDto, httpErr } = require('../../shared/utils/drafts');
 const { createProductExchange, cancelProductExchange } = require('./exchanges.service');
@@ -47,6 +48,8 @@ function toDto(x) {
     status: x.status === 'CANCELLED' ? 'Cancelled' : x.status === 'PENDING' ? 'Pending' : 'Completed',
     rawStatus: x.status,
     settlement: settlementDto(x.settlement),
+    givenLines: linesOf(x).given,
+    takenLines: linesOf(x).taken,
   };
 }
 
@@ -80,8 +83,9 @@ async function getOne(req, res, next) {
     // USD and Kz are never added or converted here: each side keeps its own currency.
     const side = (v, cur) => (String(cur).toUpperCase() === 'USD'
       ? { usd: round2(Number(v) || 0), kz: 0 } : { usd: 0, kz: round2(Number(v) || 0) });
-    const takenBack = side(x.incoming && x.incoming.totalValue, x.incoming && x.incoming.currency);
-    const given = side(x.outgoing && x.outgoing.totalValue, x.outgoing && x.outgoing.currency);
+    const { given: givenLines, taken: takenLines } = linesOf(x);
+    const takenBack = totalsOf(takenLines);
+    const given = totalsOf(givenLines);
     let paidByCustomer = { usd: round2(given.usd - takenBack.usd), kz: round2(given.kz - takenBack.kz) };
     const s = x.settlement;
     // When a difference was agreed, that amount is what the customer pays (or is paid), in its own currency.
@@ -93,8 +97,8 @@ async function getOne(req, res, next) {
       ? { cashbox: s.cashboxNameSnapshot || '', amount: Number(s.amount) || 0, currency: s.currency, direction: s.direction, applied: !!s.applied, reversed: !!s.reversed }
       : null;
     const stockEffect = [
-      { product: (x.outgoing && x.outgoing.nameSnapshot) || '', qty: -Number((x.outgoing && x.outgoing.quantity) || 0) },
-      { product: (x.incoming && x.incoming.nameSnapshot) || '', qty: Number((x.incoming && x.incoming.quantity) || 0) },
+      ...givenLines.map((l) => ({ product: l.nameSnapshot || '', qty: -Number(l.quantity || 0) })),
+      ...takenLines.map((l) => ({ product: l.nameSnapshot || '', qty: Number(l.quantity || 0) })),
     ];
     // No warehouse on the exchange means the main warehouse, so the document names it instead of leaving a gap.
     const wh = x.warehouseId ? await Warehouse.findById(x.warehouseId).lean() : await Warehouse.findOne({ isDefault: true }).lean();
@@ -103,6 +107,7 @@ async function getOne(req, res, next) {
       success: true,
       data: {
         ...toDto(x), outgoing: x.outgoing, incoming: x.incoming, exchangeRate: x.exchangeRate,
+        givenLines, takenLines,
         warehouse: wh ? (wh.name || '') : '',
         createdBy: who ? (who.name || who.username || '') : '',
         difference: { takenBack, given, paidByCustomer },
@@ -121,6 +126,11 @@ async function getOne(req, res, next) {
 async function create(req, res, next) {
   try {
     const b = req.body || {};
+    // Multi-line exchange, the way the exchange screen is built: several given lines and several taken-back
+    // lines, each with its own quantity and unit price.
+    const givenIn = Array.isArray(b.givenLines) ? b.givenLines : Array.isArray(b.outgoingLines) ? b.outgoingLines : null;
+    const takenIn = Array.isArray(b.takenLines) ? b.takenLines : Array.isArray(b.incomingLines) ? b.incomingLines : null;
+    if (givenIn || takenIn) return await createLines(req, res, givenIn || [], takenIn || []);
     if (!b.fromProductId || !validId(b.fromProductId)) return fail(res, 400, 'Valid fromProductId is required.');
     if (!b.toProductId || !validId(b.toProductId)) return fail(res, 400, 'Valid toProductId is required.');
     if (b.customerId && !validId(b.customerId)) return fail(res, 400, 'Invalid customerId.');
@@ -147,9 +157,48 @@ async function create(req, res, next) {
   } catch (e) { next(e); }
 }
 
+// POST /api/exchanges with lines
+// body: { customerId, givenLines:[{productId, quantity, unitPrice?}], takenLines:[{productId, quantity, unitPrice?, stockBucket?}],
+//         warehouseId?, reason?, date?, settlement?, status? }
+async function createLines(req, res, givenIn, takenIn) {
+  const b = req.body || {};
+  if (!givenIn.length || !takenIn.length) return fail(res, 400, 'An exchange needs at least one given line and one taken-back line.');
+  const line = (l) => {
+    if (!l || !validId(l.productId)) throw httpErr(400, 'Every line needs a valid productId.');
+    if (!(Number(l.quantity) > 0)) throw httpErr(400, 'Every line needs a quantity greater than zero.');
+    const bucket = String(l.stockBucket || l.fromBucket || 'AVAILABLE').toUpperCase();
+    if (!['AVAILABLE', 'DAMAGED'].includes(bucket)) throw httpErr(400, 'stockBucket must be AVAILABLE or DAMAGED.');
+    return { productId: l.productId, quantity: Number(l.quantity), stockBucket: bucket, unitPrice: l.unitPrice === undefined ? null : l.unitPrice };
+  };
+  if (b.customerId && !validId(b.customerId)) return fail(res, 400, 'Invalid customerId.');
+  await assertWarehouseAccessOrDefault(req.user, b.warehouseId || null);
+  const args = {
+    warehouseId: b.warehouseId || null,
+    customerId: b.customerId || null,
+    outgoingLines: givenIn.map(line),
+    incomingLines: takenIn.map(line),
+    exchangeRate: b.exchangeRate || null,
+    settlement: b.settlement || null,
+    reason: b.reason || '',
+    performedBy: req.user?._id || null,
+    date: b.date ? new Date(b.date) : new Date(),
+  };
+  const immediate = String(b.status || '').toUpperCase() === 'COMPLETED';
+  const created = await createPendingExchange(args);
+  const exchange = immediate
+    ? (await completePendingExchange({ exchangeId: created.exchange._id, performedBy: args.performedBy, date: args.date })).exchange
+    : created.exchange;
+  return res.status(201).json({ success: true, data: toDto(exchange.toObject ? exchange.toObject() : exchange) });
+}
+
 // ---- Drafts: saved exchanges that are not posted yet ----
 async function cleanDraft(b, user) {
   if (b.warehouseId && !validId(b.warehouseId)) throw httpErr(400, 'Invalid warehouseId.');
+  // A draft with lines: the lines are kept whole, and the single from/to fields are filled from the first line
+  // of each side so the draft stays readable the old way too.
+  const givenIn = Array.isArray(b.givenLines) ? b.givenLines : Array.isArray(b.outgoingLines) ? b.outgoingLines : null;
+  const takenIn = Array.isArray(b.takenLines) ? b.takenLines : Array.isArray(b.incomingLines) ? b.incomingLines : null;
+  if (givenIn || takenIn) return await cleanDraftLines(b, user, givenIn || [], takenIn || []);
   if (b.warehouseId && !(await Warehouse.exists({ _id: b.warehouseId }))) throw httpErr(404, 'Warehouse not found.');
   if (user) await assertWarehouseAccessOrDefault(user, b.warehouseId || null);
   if (!validId(b.fromProductId)) throw httpErr(400, 'Valid fromProductId is required.');
@@ -177,6 +226,45 @@ async function cleanDraft(b, user) {
   };
 }
 
+// The line form of a draft. Same checks as a posted exchange line.
+async function cleanDraftLines(b, user, givenIn, takenIn) {
+  if (b.warehouseId && !validId(b.warehouseId)) throw httpErr(400, 'Invalid warehouseId.');
+  if (b.warehouseId && !(await Warehouse.exists({ _id: b.warehouseId }))) throw httpErr(404, 'Warehouse not found.');
+  if (user) await assertWarehouseAccessOrDefault(user, b.warehouseId || null);
+  if (!givenIn.length || !takenIn.length) throw httpErr(400, 'A draft needs at least one given line and one taken-back line.');
+  const line = (l) => {
+    if (!l || !validId(l.productId)) throw httpErr(400, 'Every line needs a valid productId.');
+    if (!(Number(l.quantity) > 0)) throw httpErr(400, 'Every line needs a quantity greater than zero.');
+    const bucket = String(l.stockBucket || l.fromBucket || 'AVAILABLE').toUpperCase();
+    if (!['AVAILABLE', 'DAMAGED'].includes(bucket)) throw httpErr(400, 'stockBucket must be AVAILABLE or DAMAGED.');
+    return { productId: l.productId, quantity: Number(l.quantity), unitPrice: l.unitPrice === undefined ? null : l.unitPrice, stockBucket: bucket };
+  };
+  const given = givenIn.map(line);
+  const taken = takenIn.map(line);
+  const ids = [...given, ...taken].map((l) => l.productId);
+  const found = await Product.countDocuments({ _id: { $in: ids } });
+  if (found !== new Set(ids.map(String)).size) throw httpErr(404, 'Product not found.');
+  if (b.customerId) {
+    if (!validId(b.customerId)) throw httpErr(400, 'Invalid customerId.');
+    if (!(await Customer.exists({ _id: b.customerId }))) throw httpErr(404, 'Customer not found.');
+  }
+  const settlement = cleanSettlement(b.settlement, { customerId: b.customerId || null });
+  let date = null;
+  if (b.date !== undefined && b.date !== null && b.date !== '') {
+    if (isNaN(new Date(b.date))) throw httpErr(400, 'Invalid date.');
+    date = new Date(b.date);
+  }
+  return {
+    warehouseId: b.warehouseId || null,
+    customerId: b.customerId || null,
+    fromProductId: taken[0].productId, toProductId: given[0].productId,
+    quantity: given[0].quantity, fromQuantity: taken[0].quantity, fromBucket: taken[0].stockBucket,
+    givenLines: given, takenLines: taken,
+    exchangeRate: b.exchangeRate ? Number(b.exchangeRate) : null,
+    settlement, reason: String(b.reason || ''), date,
+  };
+}
+
 const draftDto = (d) => ({
   ...baseDto(d),
   warehouseId: d.warehouseId ? String(d.warehouseId) : null,
@@ -187,6 +275,8 @@ const draftDto = (d) => ({
   settlement: settlementDto(d.settlement),
   date: day(d.date) || null,
   reason: d.reason || '',
+  givenLines: (d.givenLines || []).map((l) => ({ productId: String(l.productId), quantity: l.quantity, unitPrice: l.unitPrice === null || l.unitPrice === undefined ? null : l.unitPrice, stockBucket: l.stockBucket })),
+  takenLines: (d.takenLines || []).map((l) => ({ productId: String(l.productId), quantity: l.quantity, unitPrice: l.unitPrice === null || l.unitPrice === undefined ? null : l.unitPrice, stockBucket: l.stockBucket })),
 });
 
 const drafts = makeDraftHandlers({
@@ -198,11 +288,16 @@ const drafts = makeDraftHandlers({
   async post(d, body, user) {
     const date = body.date && !isNaN(new Date(body.date)) ? new Date(body.date) : (d.date || new Date());
     await assertWarehouseAccessOrDefault(user, d.warehouseId || null);
+    const hasLines = (d.givenLines && d.givenLines.length) || (d.takenLines && d.takenLines.length);
     const args = {
       warehouseId: d.warehouseId || null,
       customerId: d.customerId ? String(d.customerId) : null,
       outgoing: { productId: d.toProductId, quantity: d.quantity, stockBucket: 'AVAILABLE' },
       incoming: { productId: d.fromProductId, quantity: d.fromQuantity || d.quantity, stockBucket: d.fromBucket },
+      ...(hasLines ? {
+        outgoingLines: d.givenLines.map((l) => ({ productId: l.productId, quantity: l.quantity, unitPrice: l.unitPrice, stockBucket: 'AVAILABLE' })),
+        incomingLines: d.takenLines.map((l) => ({ productId: l.productId, quantity: l.quantity, unitPrice: l.unitPrice, stockBucket: l.stockBucket })),
+      } : {}),
       exchangeRate: d.exchangeRate || null,
       settlement: d.settlement || null,
       reason: d.reason,
