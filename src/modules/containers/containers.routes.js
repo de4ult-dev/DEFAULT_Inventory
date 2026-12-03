@@ -10,6 +10,7 @@ router.use(authMiddleware);
 
 router.get('/stats', ctrl.stats);
 router.get('/', ctrl.list);
+router.get('/:id/export', require('../../shared/export/documents').container);
 router.get('/:id', ctrl.getOne);
 router.post('/', authorizeRoles(...WRITE_ROLES), ctrl.create);
 router.patch('/:id/shipment-status', authorizeRoles(...WRITE_ROLES, 'WAREHOUSE'), ctrl.setShipmentStatus);

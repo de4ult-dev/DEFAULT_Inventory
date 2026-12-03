@@ -16,6 +16,7 @@ router.post('/drafts/:id/post', authorizeRoles(...RETURN_ROLES), ctrl.drafts.pos
 router.post('/drafts/:id/discard', authorizeRoles(...RETURN_ROLES), ctrl.drafts.discard);
 
 router.get('/', ctrl.list);
+router.get('/:id/export', require('../../shared/export/documents').returnInvoice);
 router.get('/:id', ctrl.getOne);
 router.post('/', authorizeRoles('SUPER_ADMIN', 'MANAGER', 'SALES'), ctrl.create);
 router.post('/:id/cancel', authorizeRoles('SUPER_ADMIN', 'MANAGER'), ctrl.cancel);

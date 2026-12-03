@@ -6,6 +6,7 @@ const { authMiddleware, authorizeRoles } = require('../../shared/middlewares/aut
 router.use(authMiddleware);
 
 router.get('/', authorizeRoles('SUPER_ADMIN', 'MANAGER', 'ACCOUNTANT', 'VIEWER'), ctrl.list);
+router.get('/:id/export', authorizeRoles('SUPER_ADMIN', 'MANAGER', 'ACCOUNTANT', 'VIEWER'), require('../../shared/export/documents').supplierPayment);
 router.get('/:id', authorizeRoles('SUPER_ADMIN', 'MANAGER', 'ACCOUNTANT', 'VIEWER'), ctrl.getOne);
 router.post('/', authorizeRoles('SUPER_ADMIN', 'MANAGER', 'ACCOUNTANT'), ctrl.create);
 router.post('/apply-credit', authorizeRoles('SUPER_ADMIN', 'MANAGER', 'ACCOUNTANT'), ctrl.applyCredit);

@@ -10,6 +10,7 @@ const L = {
     balance: 'Balance', description: 'Description', reference: 'Reference', category: 'Category', product: 'Product',
     stockReport: 'Stock per warehouse', customerStatement: 'Customer statement', supplierStatement: 'Supplier statement', cashboxReport: 'Cashbox movements',
     debit: 'Debit', credit: 'Credit', direction: 'Direction', in: 'In', out: 'Out', quantity: 'Quantity', cost: 'Cost',
+invoices: 'Invoices', reason: 'Reason', refunded: 'Refunded', credited: 'Credited to customer', containerNumber: 'Container no.', departure: 'Departure', arrival: 'Arrival', received: 'Received', receipts: 'Receipts', goods: 'Goods',
   },
   ar: {
     invoice: 'فاتورة', returnInvoice: 'مرتجع', collection: 'إيصال تحصيل', supplierPayment: 'دفعة مورد',
@@ -21,12 +22,13 @@ const L = {
     balance: 'الرصيد', description: 'البيان', reference: 'المرجع', category: 'الفئة', product: 'المنتج',
     stockReport: 'المخزون لكل مخزن', customerStatement: 'كشف حساب عميل', supplierStatement: 'كشف حساب مورد', cashboxReport: 'حركة الخزنة',
     debit: 'مدين', credit: 'دائن', direction: 'الاتجاه', in: 'وارد', out: 'صادر', quantity: 'الكمية', cost: 'التكلفة',
+    invoices: 'الفواتير', reason: 'السبب', refunded: 'المسترد', credited: 'رصيد للعميل', containerNumber: 'رقم الحاوية', departure: 'المغادرة', arrival: 'الوصول', received: 'المستلم', receipts: 'الاستلامات', goods: 'البضاعة',
   },
 };
 // Status words shown on documents.
 const STATUS = {
-  en: { Paid: 'Paid', Unpaid: 'Unpaid', Partial: 'Partial', Cancelled: 'Cancelled', Returned: 'Returned', Posted: 'Posted', Draft: 'Draft', Pending: 'Pending', Rejected: 'Rejected' },
-  ar: { Paid: 'مدفوعة', Unpaid: 'غير مدفوعة', Partial: 'مدفوعة جزئياً', Cancelled: 'ملغاة', Returned: 'مرتجعة', Posted: 'مرحّلة', Draft: 'مسودة', Pending: 'قيد الموافقة', Rejected: 'مرفوضة' },
+  en: { Paid: 'Paid', Unpaid: 'Unpaid', Partial: 'Partial', Cancelled: 'Cancelled', Returned: 'Returned', Posted: 'Posted', Draft: 'Draft', Pending: 'Pending', Rejected: 'Rejected', Completed: 'Completed', Arrived: 'Arrived', Cleared: 'Cleared', Processing: 'Processing', 'In Transit': 'In Transit' },
+  ar: { Paid: 'مدفوعة', Unpaid: 'غير مدفوعة', Partial: 'مدفوعة جزئياً', Cancelled: 'ملغاة', Returned: 'مرتجعة', Posted: 'مرحّلة', Draft: 'مسودة', Pending: 'قيد الانتظار', Rejected: 'مرفوضة', Completed: 'مكتملة', Arrived: 'وصلت', Cleared: 'تم التخليص', Processing: 'قيد المعالجة', 'In Transit': 'في الطريق' },
 };
 
 // ?lang=ar|en wins, then Accept-Language; English when neither says Arabic.

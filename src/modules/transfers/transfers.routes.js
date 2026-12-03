@@ -8,6 +8,7 @@ const WRITE_ROLES = ['SUPER_ADMIN', 'MANAGER', 'SALES', 'WAREHOUSE'];
 router.use(authMiddleware);
 
 router.get('/', ctrl.list);
+router.get('/:id/export', require('../../shared/export/documents').transfer);
 router.get('/:id', ctrl.getOne);
 router.post('/', authorizeRoles(...WRITE_ROLES), ctrl.create);
 router.post('/:id/complete', authorizeRoles(...WRITE_ROLES), ctrl.complete);

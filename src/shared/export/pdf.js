@@ -152,8 +152,9 @@ function renderPdf(spec, lang = 'en') {
         const lines = moneyLines(r, { both: true });
         const h = lines.length * lineH(10);
         ensure(h + 4);
-        text(r.label, bx, y, bw * 0.4, { size: 10, bold: !!r.bold, color: INK });
-        lines.forEach((ln, j) => text(ln, bx + bw * 0.4, y + j * lineH(10), bw * 0.6, { size: 10, bold: !!r.bold, align: endAlign }));
+        // label on the reading-start side, amounts on the other side
+        text(r.label, rtl ? bx + bw * 0.6 : bx, y, bw * 0.4, { size: 10, bold: !!r.bold, color: INK });
+        lines.forEach((ln, j) => text(ln, rtl ? bx : bx + bw * 0.4, y + j * lineH(10), bw * 0.6, { size: 10, bold: !!r.bold, align: endAlign }));
         y += h + 3;
       }
       y += 6;

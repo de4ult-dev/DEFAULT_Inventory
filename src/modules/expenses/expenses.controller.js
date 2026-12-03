@@ -311,7 +311,7 @@ function sniff(buf) {
   if (buf.length > 5 && buf.slice(0, 5).toString() === '%PDF-') return { mime: 'application/pdf', ext: '.pdf' };
   return null;
 }
-const removeFile = (name) => { if (name) fs.promises.unlink(path.join(receiptDir(), path.basename(name))).catch(() => {}); };
+const removeFile = async (name) => { if (name) await fs.promises.unlink(path.join(receiptDir(), path.basename(name))).catch(() => {}); };
 
 // POST /api/expenses/:id/receipt?filename=receipt.jpg   body: the raw file (Content-Type image/jpeg, image/png, image/webp or application/pdf)
 async function receiptUpload(req, res, next) {
@@ -332,7 +332,7 @@ async function receiptUpload(req, res, next) {
     const shown = path.basename(String(req.query.filename || `receipt${kind.ext}`)).replace(/[^\w.\- ]/g, '_').slice(0, 100);
     e.receipt = { filename: shown, storedName, mimeType: kind.mime, size: buf.length, uploadedAt: new Date(), uploadedBy: req.user._id };
     await e.save();
-    removeFile(old);
+    await removeFile(old);
     res.status(201).json({ success: true, data: toDto(e.toObject()) });
   } catch (err) { next(err); }
 }
@@ -363,7 +363,7 @@ async function receiptRemove(req, res, next) {
     const old = e.receipt.storedName;
     e.receipt = null;
     await e.save();
-    removeFile(old);
+    await removeFile(old);
     res.json({ success: true, data: toDto(e.toObject()) });
   } catch (err) { next(err); }
 }
