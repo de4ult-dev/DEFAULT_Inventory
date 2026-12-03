@@ -22,5 +22,6 @@ router.get('/:id', ctrl.getOne);
 router.put('/:id', authorizeRoles(...MANAGE_ROLES), ctrl.update);
 router.patch('/:id/status', authorizeRoles(...MANAGE_ROLES), ctrl.setStatus);
 router.get('/:id/movements', authorizeRoles(...LEDGER_ROLES), ctrl.movements);
+router.get('/:id/movements/export', authorizeRoles(...LEDGER_ROLES), require('../../shared/export/documents').cashboxMovements);
 
 module.exports = router;

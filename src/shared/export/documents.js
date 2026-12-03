@@ -24,8 +24,8 @@ function make(getOneName, loadHandler, build) {
   return async function exportOne(req, res, next) {
     try {
       const got = await capture(loadHandler(), req);
-      if (got.status !== 200 || !got.body || !got.body.data) return res.status(got.status).json(got.body);
-      return await sendExport(req, res, (lang, L) => build(got.body.data, L, lang));
+      if (got.status !== 200 || !got.body || got.body.success === false || got.body.data === undefined) return res.status(got.status).json(got.body);
+      return await sendExport(req, res, (lang, L) => build(got.body.data, L, lang, got.body));
     } catch (e) { return next(e); }
   };
 }
@@ -117,4 +117,81 @@ const transfer = make('transfers', () => require('../../modules/transfers/transf
   notes: d.notes,
 }));
 
-module.exports = { returnInvoice, collection, supplierPayment, container, transfer, capture };
+// ---- reports (same ?from=&to= filters as the statement endpoints)
+const ENTRY = {
+  en: { INVOICE: 'Invoice', COLLECTION: 'Collection', RETURN: 'Return', PAYMENT: 'Payment', CONTAINER_ORDER: 'Container order', CONTAINER_RECEIPT: 'Container receipt', LOCAL_PURCHASE: 'Local purchase', OPENING_BALANCE: 'Opening balance', EXCHANGE: 'Exchange', ADJUSTMENT: 'Adjustment' },
+  ar: { INVOICE: 'فاتورة', COLLECTION: 'تحصيل', RETURN: 'مرتجع', PAYMENT: 'دفعة', CONTAINER_ORDER: 'طلب حاوية', CONTAINER_RECEIPT: 'استلام حاوية', LOCAL_PURCHASE: 'شراء محلي', OPENING_BALANCE: 'رصيد افتتاحي', EXCHANGE: 'استبدال', ADJUSTMENT: 'تسوية' },
+};
+const entryName = (lang, type) => (ENTRY[lang] && ENTRY[lang][type]) || String(type || '').replace(/_/g, ' ').toLowerCase();
+const period = (req, L) => [[L('from'), (req.query && req.query.from) || ''], [L('to'), (req.query && req.query.to) || '']];
+
+function reportHandler(getHandler, build) {
+  return async function exportReport(req, res, next) {
+    try {
+      const got = await capture(getHandler(), req);
+      if (got.status !== 200 || !got.body || got.body.success === false) return res.status(got.status).json(got.body);
+      return await sendExport(req, res, (lang, L) => build(got.body, L, lang, req));
+    } catch (e) { return next(e); }
+  };
+}
+
+const customerStatement = reportHandler(() => require('../../modules/customers/customers.controller').statement, (b, L, lang, req) => ({
+  fileName: 'CustomerStatement', title: L('customerStatement'), number: '',
+  meta: [[L('customer'), b.data.customer.name], [L('phone'), b.data.customer.phone || ''], ...period(req, L), [L('date'), day(new Date())]],
+  tables: [{
+    columns: [
+      { key: 'date', label: L('date'), weight: 2 }, { key: 'type', label: L('type'), weight: 2 }, { key: 'ref', label: L('reference'), weight: 2 },
+      { key: 'status', label: L('status'), weight: 2 }, { key: 'amount', label: L('amount'), weight: 2, align: 'end', kind: 'money' },
+      { key: 'open', label: L('open'), weight: 2, align: 'end', kind: 'money' },
+    ],
+    rows: (b.data.entries || []).map((e) => ({ date: day(e.date), type: entryName(lang, e.entryType), ref: e.referenceNumber, status: e.status || '', amount: e.amounts, open: e.remaining || { usd: 0, kz: 0 } })),
+  }],
+  totals: [{ label: L('balance'), bold: true, ...b.data.summary.currentBalances }],
+}));
+
+const supplierStatement = reportHandler(() => require('../../modules/suppliers/suppliers.controller').statement, (b, L, lang, req) => ({
+  fileName: 'SupplierStatement', title: L('supplierStatement'), number: '',
+  meta: [[L('supplier'), b.supplier.name], ...period(req, L), [L('date'), day(new Date())]],
+  tables: [{
+    columns: [
+      { key: 'date', label: L('date'), weight: 2 }, { key: 'type', label: L('type'), weight: 2 }, { key: 'ref', label: L('reference'), weight: 2 },
+      { key: 'amount', label: L('amount'), weight: 2, align: 'end', kind: 'money' }, { key: 'run', label: L('balance'), weight: 2, align: 'end', kind: 'money' },
+    ],
+    rows: (b.data || []).map((e) => ({ date: day(e.date), type: entryName(lang, e.entryType), ref: e.referenceNumber, amount: money(e.amount, e.currency), run: e.runningBalance })),
+  }],
+  totals: [{ label: L('balance'), bold: true, ...b.summary.currentBalance }],
+}));
+
+const warehouseStock = reportHandler(() => require('../../modules/warehouses/warehouses.controller').stock, (b, L) => ({
+  fileName: 'Stock', title: L('stockReport'), number: '',
+  meta: [[L('warehouse'), b.warehouse.name], [L('date'), day(new Date())]],
+  tables: [{
+    columns: [
+      { key: 'sku', label: L('sku'), weight: 2 }, { key: 'name', label: L('product'), weight: 4 },
+      { key: 'available', label: L('available'), weight: 1, align: 'end' }, { key: 'damaged', label: L('damaged'), weight: 1, align: 'end' },
+      { key: 'cost', label: L('cost'), weight: 2, align: 'end', kind: 'money' }, { key: 'value', label: L('value'), weight: 2, align: 'end', kind: 'money' },
+    ],
+    rows: (b.data || []).map((r) => ({ sku: r.sku, name: r.name, available: r.available, damaged: r.damaged, cost: money(r.cost, r.currency), value: money(r.value, r.currency) })),
+  }],
+  totals: [{ label: L('value'), bold: true, ...b.summary.value }],
+}));
+
+const cashboxMovements = reportHandler(() => require('../../modules/treasury/cashboxes.controller').movements, (b, L, lang, req) => ({
+  fileName: 'Cashbox', title: L('cashboxReport'), number: '',
+  meta: [[L('cashbox'), b.cashbox.name], [L('currency'), b.cashbox.currency], ...period(req, L), [L('date'), day(new Date())]],
+  tables: [{
+    columns: [
+      { key: 'date', label: L('date'), weight: 2 }, { key: 'ref', label: L('reference'), weight: 2 }, { key: 'desc', label: L('description'), weight: 4 },
+      { key: 'dir', label: L('direction'), weight: 1 }, { key: 'amount', label: L('amount'), weight: 2, align: 'end', kind: 'money' },
+      { key: 'after', label: L('balance'), weight: 2, align: 'end', kind: 'money' },
+    ],
+    rows: (b.data || []).map((m) => ({ date: m.date, ref: m.reference || '', desc: m.description || '', dir: m.direction === 'IN' ? L('in') : L('out'), amount: money(m.amount, m.currency), after: money(m.balanceAfter, m.currency) })),
+  }],
+  totals: [
+    { label: L('in'), ...money(b.summary.in, b.summary.currency) },
+    { label: L('out'), ...money(b.summary.out, b.summary.currency) },
+    { label: L('balance'), bold: true, ...money(b.summary.closingBalance, b.summary.currency) },
+  ],
+}));
+
+module.exports = { customerStatement, supplierStatement, warehouseStock, cashboxMovements, returnInvoice, collection, supplierPayment, container, transfer, capture };
