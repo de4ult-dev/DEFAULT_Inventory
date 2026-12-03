@@ -2,7 +2,10 @@ const mongoose = require('mongoose');
 
 const supplierSchema = new mongoose.Schema(
     {
-        name: {
+        
+        // The supplier's own code, printed beside the name (SUP-000001 unless one is given).
+        code: { type: String, trim: true, uppercase: true, default: '' },
+name: {
             type: String,
             required: [true, 'Supplier name is required'],
             trim: true,
@@ -66,4 +69,5 @@ supplierSchema.pre('validate', function (next) {
 supplierSchema.index({ name: 1 });
 supplierSchema.index({ type: 1, isActive: 1 });
 
+supplierSchema.index({ code: 1 }, { unique: true, partialFilterExpression: { code: { $gt: '' } } });
 module.exports = mongoose.model('Supplier', supplierSchema);

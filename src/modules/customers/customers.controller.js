@@ -1,10 +1,13 @@
 const mongoose = require('mongoose');
 const Customer = require('./customer');
+const { getNextSequence } = require('../../shared/services/sequence.service');
+const { createOpeningBalance } = require('../opening-balances/openingBalances.service');
 
 // شكل الرد اللي صفحة Customers في الفرونت محتاجاه
 function toDto(c) {
   return {
     id: String(c._id),
+    code: c.code || '',
     name: c.name,
     nameAr: c.nameAr || '',
     company: c.company || '',
@@ -67,6 +70,25 @@ function fail(res, code, message) {
   return res.status(code).json({ success: false, message });
 }
 
+// Reads the form's opening balance, either as { usd, kz } or as the two flat fields. Zero means no line at all.
+function openingAmounts(b) {
+  const src = b.openingBalance && typeof b.openingBalance === 'object' ? b.openingBalance : {};
+  const usd = num2(src.usd ?? b.openingBalanceUsd);
+  const kz = num2(src.kz ?? b.openingBalanceKz);
+  if (Number.isNaN(usd) || Number.isNaN(kz)) return { error: 'The opening balance must be a non-negative number.' };
+  if (usd < 0 || kz < 0) return { error: 'The opening balance cannot be negative.' };
+  const lines = [];
+  if (usd > 0) lines.push({ currency: 'USD', amount: usd });
+  if (kz > 0) lines.push({ currency: 'Kz', amount: kz });
+  return { lines };
+}
+
+function num2(v) {
+  if (v === undefined || v === null || String(v).trim() === '') return 0;
+  const n = Number(String(v).replace(/,/g, ''));
+  return Number.isNaN(n) ? NaN : n;
+}
+
 function parseLimit(v) {
   if (v === undefined || v === null || String(v).trim() === '') return null;
   const n = Number(String(v).replace(/,/g, ''));
@@ -88,7 +110,7 @@ async function list(req, res, next) {
     if (['CASH', 'CREDIT', 'WHOLESALE'].includes(String(type || '').toUpperCase())) q.type = String(type).toUpperCase();
     if (search) {
       const rx = new RegExp(String(search).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-      q.$or = [{ name: rx }, { nameAr: rx }, { company: rx }, { phone: rx }, { city: rx }, { email: rx }];
+      q.$or = [{ name: rx }, { nameAr: rx }, { company: rx }, { phone: rx }, { city: rx }, { email: rx }, { code: rx }];
     }
     const rows = await Customer.find(q).sort({ name: 1 }).lean();
     // Last activity: the newest dated document of the customer. The frame shows it as a column.
@@ -129,7 +151,14 @@ async function create(req, res, next) {
     const limKz = parseLimit(b.creditLimitKz);
     if (Number.isNaN(limUsd) || Number.isNaN(limKz)) return fail(res, 400, 'Credit limit must be a positive number.');
 
+    const opening = openingAmounts(b);
+    if (opening.error) return fail(res, 400, opening.error);
+
+    const code = b.code && String(b.code).trim()
+      ? String(b.code).trim().toUpperCase()
+      : await getNextSequence('CUSTOMER', 'CUS');
     const c = await Customer.create({
+      code,
       name: b.name,
       nameAr: String(b.nameAr || '').trim().slice(0, 200),
       company: b.company || '',
@@ -142,7 +171,12 @@ async function create(req, res, next) {
       type: ['CASH', 'CREDIT', 'WHOLESALE'].includes(b.type) ? b.type : 'CASH',
       creditLimits: { usd: limUsd, kz: limKz },
     });
-    res.status(201).json({ success: true, data: toDto(c.toObject()) });
+    // The new-customer form's opening balance: what the customer already owes us, per currency, never converted.
+    for (const line of opening.lines) {
+      await createOpeningBalance({ kind: 'CUSTOMER', partyId: c._id, currency: line.currency, amount: line.amount, direction: 'DEBIT', performedBy: req.user?._id || null });
+    }
+    const fresh = await Customer.findById(c._id).lean();
+    res.status(201).json({ success: true, data: toDto(fresh) });
   } catch (e) { next(e); }
 }
 

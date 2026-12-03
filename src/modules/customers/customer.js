@@ -15,6 +15,8 @@ const customerSchema = new mongoose.Schema(
             required: [true, 'Customer name is required'],
             trim: true,
         },
+        // The customer's own code, printed beside the name (CUS-000001 unless one is given).
+        code: { type: String, trim: true, uppercase: true, default: '' },
         // Optional Arabic name, searched together with name.
         nameAr: { type: String, trim: true, default: '' },
         type: {

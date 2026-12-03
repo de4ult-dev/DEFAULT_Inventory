@@ -1,5 +1,7 @@
 const mongoose = require('mongoose');
 const Supplier = require('./supplier');
+const { getNextSequence } = require('../../shared/services/sequence.service');
+const { createOpeningBalance } = require('../opening-balances/openingBalances.service');
 const PurchaseOrder = require('../purchasing/purchaseOrder');
 const SupplierPayment = require('../supplier-payments/supplierPayment');
 const PurchaseReturn = require('../purchase-returns/purchaseReturn');
@@ -9,6 +11,7 @@ const { toDecimal } = require('../../shared/utils/money');
 function toDto(s) {
   return {
     id: String(s._id),
+    code: s.code || '',
     name: s.name,
     type: s.type,
     defaultCurrency: s.defaultCurrency,
@@ -60,6 +63,25 @@ async function summary(req, res, next) {
 }
 
 const fail = (res, code, message) => res.status(code).json({ success: false, message });
+
+// Reads the form's opening balance, either as { usd, kz } or as the two flat fields. Zero means no line at all.
+function openingAmounts(b) {
+  const src = b.openingBalance && typeof b.openingBalance === 'object' ? b.openingBalance : {};
+  const usd = num2(src.usd ?? b.openingBalanceUsd);
+  const kz = num2(src.kz ?? b.openingBalanceKz);
+  if (Number.isNaN(usd) || Number.isNaN(kz)) return { error: 'The opening balance must be a non-negative number.' };
+  if (usd < 0 || kz < 0) return { error: 'The opening balance cannot be negative.' };
+  const lines = [];
+  if (usd > 0) lines.push({ currency: 'USD', amount: usd });
+  if (kz > 0) lines.push({ currency: 'Kz', amount: kz });
+  return { lines };
+}
+
+function num2(v) {
+  if (v === undefined || v === null || String(v).trim() === '') return 0;
+  const n = Number(String(v).replace(/,/g, ''));
+  return Number.isNaN(n) ? NaN : n;
+}
 const validId = (id) => mongoose.Types.ObjectId.isValid(id);
 const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -73,7 +95,7 @@ async function list(req, res, next) {
     if (['LOCAL', 'EXTERNAL'].includes(type)) q.type = type;
     if (search) {
       const rx = new RegExp(esc(search), 'i');
-      q.$or = [{ name: rx }, { city: rx }, { phone: rx }];
+      q.$or = [{ name: rx }, { city: rx }, { phone: rx }, { code: rx }];
     }
     const rows = await Supplier.find(q).sort({ name: 1 }).lean();
     const last = await lastActivityBy(rows.map((r) => r._id));
@@ -99,7 +121,14 @@ async function create(req, res, next) {
     const defaultCurrency = ['USD', 'Kz'].includes(b.defaultCurrency)
       ? b.defaultCurrency
       : type === 'EXTERNAL' ? 'USD' : 'Kz';
+    const opening = openingAmounts(b);
+    if (opening.error) return fail(res, 400, opening.error);
+
+    const code = b.code && String(b.code).trim()
+      ? String(b.code).trim().toUpperCase()
+      : await getNextSequence('SUPPLIER', 'SUP');
     const s = await Supplier.create({
+      code,
       name: b.name,
       type,
       defaultCurrency,
@@ -108,7 +137,12 @@ async function create(req, res, next) {
       address: b.address || '',
       notes: b.notes || '',
     });
-    res.status(201).json({ success: true, data: toDto(s.toObject()) });
+    // The supplier form's opening balance: what we already owe, per currency, never converted.
+    for (const line of opening.lines) {
+      await createOpeningBalance({ kind: 'SUPPLIER', partyId: s._id, currency: line.currency, amount: line.amount, direction: 'PAYABLE', performedBy: req.user?._id || null });
+    }
+    const fresh = await Supplier.findById(s._id).lean();
+    res.status(201).json({ success: true, data: toDto(fresh) });
   } catch (e) { next(e); }
 }
 
