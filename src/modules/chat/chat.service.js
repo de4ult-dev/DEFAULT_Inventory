@@ -74,4 +74,4 @@ async function handleMessage(text, tenant) {
     }
 }
 
-module.exports = { handleMessage };
+module.exports = { handleMessage, examplesFor };
