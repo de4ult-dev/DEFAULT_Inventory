@@ -61,6 +61,8 @@ const returnInvoiceSchema = new mongoose.Schema(
       trim: true,
     },
     // The sales invoice these items came back from (null for a standalone return)
+    // Warehouse the goods came out of / went back into. null = main warehouse.
+    warehouseId: { type: mongoose.Schema.Types.ObjectId, ref: 'Warehouse', default: null },
     invoiceId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Invoice',

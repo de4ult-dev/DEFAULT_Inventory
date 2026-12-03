@@ -5,6 +5,7 @@ const Customer = require('../customers/customer');
 const Product = require('../inventory/product');
 const Cashbox = require('../treasury/cashbox');
 const { deductStock, receiveStock } = require('../inventory/inventory.service');
+const { resolveWarehouse } = require('../warehouses/warehouses.core');
 const { recordCashMovement } = require('../treasury/treasury.service');
 const { runInTransaction } = require('../../shared/utils/transaction');
 const { addMoney, subMoney, mulMoney, toDecimal } = require('../../shared/utils/money');
@@ -255,6 +256,7 @@ async function createInvoice({
     date = new Date(),
     dueDate = null,
     userRole = null,
+    warehouseId = null,
 }) {
     if (!Array.isArray(items) || items.length === 0) {
         const err = new Error('Invoice must contain at least one item.');
@@ -272,6 +274,7 @@ async function createInvoice({
     const canOverride = canOverridePrice(userRole);
 
     return runInTransaction(async (session) => {
+        const sellFrom = await resolveWarehouse(warehouseId, session);
         let customer = null;
         if (customerId) {
             customer = await Customer.findById(customerId).session(session);
@@ -337,6 +340,7 @@ async function createInvoice({
                     referenceType: 'INVOICE',
                     referenceNumber: invoiceNumber,
                     reason: `Invoice ${invoiceNumber}`,
+                    warehouseId: sellFrom.id,
                     performedBy,
                     date,
                 },
@@ -387,6 +391,7 @@ async function createInvoice({
             paidAmount: { usd: 0, kz: 0 },
             remainingAmount: { usd: finalTotals.usd, kz: finalTotals.kz },
             status: 'UNPAID',
+            warehouseId: sellFrom.id,
             notes,
             createdBy: performedBy,
         });
@@ -562,6 +567,7 @@ async function cancelInvoice({ invoiceId, reason = '', performedBy = null, date 
                 referenceType: 'ADJUSTMENT',
                 referenceNumber: inv.number,
                 reason: `${note} (invoice ${inv.number} cancelled)`,
+                warehouseId: inv.warehouseId || null,
                 performedBy,
                 date,
             }, session);

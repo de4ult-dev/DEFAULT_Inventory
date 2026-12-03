@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { assertWarehouseAccessOrDefault } = require('../warehouses/warehouses.core');
 const Invoice = require('./invoice');
 const InvoiceItem = require('./invoiceItems');
 const Payment = require('./payment');
@@ -50,6 +51,7 @@ function toDto(inv, returned = { usd: 0, kz: 0 }) {
   return {
     id: String(inv._id),
     number: inv.number,
+    warehouseId: inv.warehouseId ? String(inv.warehouseId) : null,
     dueDate: inv.dueDate ? day(inv.dueDate) : null,
     overdue: overdueDays > 0,
     overdueDays,
@@ -172,7 +174,9 @@ async function create(req, res, next) {
       dueDate = new Date(b.dueDate);
       if (startOfDay(dueDate) < startOfDay(date)) return fail(res, 400, 'dueDate cannot be before the invoice date.');
     }
+    await assertWarehouseAccessOrDefault(req.user, b.warehouseId || null);
     const out = await createInvoice({
+      warehouseId: b.warehouseId || null,
       customerId: b.customerId || null,
       isWalkIn: !b.customerId || b.isWalkIn === true,
       type: String(b.type || 'CASH').toUpperCase(),

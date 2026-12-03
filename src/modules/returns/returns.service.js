@@ -5,6 +5,7 @@ const Cashbox = require('../treasury/cashbox');
 const Invoice = require('../invoices/invoice');
 const InvoiceItem = require('../invoices/invoiceItems');
 const { receiveStock, deductStock } = require('../inventory/inventory.service');
+const { resolveWarehouse } = require('../warehouses/warehouses.core');
 const CashMove = require('../treasury/cashMove');
 const { recordCashMovement } = require('../treasury/treasury.service');
 const { runInTransaction } = require('../../shared/utils/transaction');
@@ -135,6 +136,7 @@ async function createReturnInvoice({
     performedBy = null,
     date = new Date(),
     userRole = null,
+    warehouseId = null,
 }) {
     if (!Array.isArray(items) || items.length === 0) {
         const err = new Error('Return invoice must contain at least one item.');
@@ -183,6 +185,8 @@ async function createReturnInvoice({
         let totalsKz = toDecimal(0);
         const processedItems = [];
 
+        // Goods go back into the warehouse the request names, else the one the invoice was sold from, else the main warehouse.
+        const backTo = await resolveWarehouse(warehouseId || (linkedInvoice ? linkedInvoice.warehouseId : null) || null, session);
         for (const rawItem of items) {
             const qtyDec = toDecimal(rawItem.quantity);
             if (qtyDec.lte(0)) {
@@ -240,6 +244,7 @@ async function createReturnInvoice({
                 {
                     productId: product._id,
                     quantity: cleanQty,
+                    warehouseId: backTo.id,
                     unitCost: returnUnitCost,
                     currency: product.currency,
                     stockBucket,
@@ -373,6 +378,7 @@ async function createReturnInvoice({
 
         const returnDoc = new ReturnInvoice({
             number: returnNumber,
+            warehouseId: backTo.id,
             invoiceId: linkedInvoice ? linkedInvoice._id : null,
             invoiceNumber: linkedInvoice ? linkedInvoice.number : '',
             customerId: customer ? customer._id : null,
@@ -464,6 +470,7 @@ async function cancelReturnInvoice({ returnId, reason = '', performedBy = null, 
                     referenceNumber: ret.number,
                     reason: `${note} (return ${ret.number} cancelled)`,
                     allowInactiveProduct: true,
+                    warehouseId: ret.warehouseId || null,
                     performedBy,
                     date,
                 }, session);

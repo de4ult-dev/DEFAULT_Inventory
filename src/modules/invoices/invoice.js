@@ -13,6 +13,8 @@ const invoiceSchema = new mongoose.Schema(
       ref: 'Customer',
       default: null,
     },
+    // Warehouse the goods came out of / went back into. null = main warehouse.
+    warehouseId: { type: mongoose.Schema.Types.ObjectId, ref: 'Warehouse', default: null },
     customerNameSnapshot: {
       type: String,
       trim: true,

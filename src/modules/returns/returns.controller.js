@@ -6,6 +6,7 @@ const Invoice = require('../invoices/invoice');
 const Customer = require('../customers/customer');
 const Product = require('../inventory/product');
 const Cashbox = require('../treasury/cashbox');
+const { assertWarehouseAccessOrDefault } = require('../warehouses/warehouses.core');
 const { canOverridePrice } = require('../../shared/utils/pricePermission');
 const { makeDraftHandlers, baseDto, httpErr } = require('../../shared/utils/drafts');
 
@@ -19,6 +20,7 @@ function toDto(r, withItems = false) {
   const dto = {
     id: String(r._id),
     number: r.number,
+    warehouseId: r.warehouseId ? String(r.warehouseId) : null,
     invoiceId: r.invoiceId ? String(r.invoiceId) : null,
     invoiceNumber: r.invoiceNumber || '',
     customerId: r.customerId ? String(r.customerId) : null,
@@ -101,7 +103,9 @@ async function create(req, res, next) {
       }
     }
     const date = b.date && !isNaN(new Date(b.date)) ? new Date(b.date) : new Date();
+    await assertWarehouseAccessOrDefault(req.user, b.warehouseId || null);
     const out = await createReturnInvoice({
+      warehouseId: b.warehouseId || null,
       invoiceId: b.invoiceId || null,
       customerId: b.customerId || null,
       priceList: b.priceList || null,
