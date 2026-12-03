@@ -51,6 +51,16 @@ const returnInvoice = make('returns', () => require('../../modules/returns/retur
   notes: d.cancelReason || '',
 }));
 
+const purchaseReturn = make('purchase-returns', () => require('../../modules/purchase-returns/purchaseReturns.controller').getOne, (d, L) => ({
+  fileName: 'PurchaseReturn', title: L('purchaseReturn'), number: d.number, status: d.status === 'CANCELLED' ? 'Cancelled' : 'Posted',
+  meta: [[L('supplier'), d.supplier || ''], [L('date'), day(d.date)], [L('sourceDocument'), d.sourceNumber || ''], [L('reason'), d.reason || '']],
+  tables: [items(L, (d.lines || []).map((i) => ({
+    name: `${i.sku ? `${i.sku}  ` : ''}${i.name || ''}`, qty: i.quantity, price: money(i.payableUnitCost, d.currency), total: money(i.lineTotal, d.currency),
+  })))],
+  totals: [{ label: L('total'), bold: true, ...d.total }],
+  notes: d.cancelReason || '',
+}));
+
 const collection = make('collections', () => require('../../modules/collections/collections.controller').getOne, (d, L) => ({
   fileName: 'Collection', title: L('collection'), number: d.number, status: d.status,
   meta: [[L('customer'), d.customer || ''], [L('date'), d.date], [L('amount'), `${num(d.amount)} ${d.currency}`]],
@@ -119,8 +129,8 @@ const transfer = make('transfers', () => require('../../modules/transfers/transf
 
 // ---- reports (same ?from=&to= filters as the statement endpoints)
 const ENTRY = {
-  en: { INVOICE: 'Invoice', COLLECTION: 'Collection', RETURN: 'Return', PAYMENT: 'Payment', CONTAINER_ORDER: 'Container order', CONTAINER_RECEIPT: 'Container receipt', LOCAL_PURCHASE: 'Local purchase', OPENING_BALANCE: 'Opening balance', EXCHANGE: 'Exchange', ADJUSTMENT: 'Adjustment' },
-  ar: { INVOICE: 'فاتورة', COLLECTION: 'تحصيل', RETURN: 'مرتجع', PAYMENT: 'دفعة', CONTAINER_ORDER: 'طلب حاوية', CONTAINER_RECEIPT: 'استلام حاوية', LOCAL_PURCHASE: 'شراء محلي', OPENING_BALANCE: 'رصيد افتتاحي', EXCHANGE: 'استبدال', ADJUSTMENT: 'تسوية' },
+  en: { INVOICE: 'Invoice', COLLECTION: 'Collection', RETURN: 'Return', PAYMENT: 'Payment', CONTAINER_ORDER: 'Container order', CONTAINER_RECEIPT: 'Container receipt', LOCAL_PURCHASE: 'Local purchase', PURCHASE_RETURN: 'Purchase return', OPENING_BALANCE: 'Opening balance', EXCHANGE: 'Exchange', ADJUSTMENT: 'Adjustment' },
+  ar: { INVOICE: 'فاتورة', COLLECTION: 'تحصيل', RETURN: 'مرتجع', PAYMENT: 'دفعة', CONTAINER_ORDER: 'طلب حاوية', CONTAINER_RECEIPT: 'استلام حاوية', LOCAL_PURCHASE: 'شراء محلي', PURCHASE_RETURN: 'مرتجع مشتريات', OPENING_BALANCE: 'رصيد افتتاحي', EXCHANGE: 'استبدال', ADJUSTMENT: 'تسوية' },
 };
 const entryName = (lang, type) => (ENTRY[lang] && ENTRY[lang][type]) || String(type || '').replace(/_/g, ' ').toLowerCase();
 const period = (req, L) => [[L('from'), (req.query && req.query.from) || ''], [L('to'), (req.query && req.query.to) || '']];
@@ -194,4 +204,4 @@ const cashboxMovements = reportHandler(() => require('../../modules/treasury/cas
   ],
 }));
 
-module.exports = { customerStatement, supplierStatement, warehouseStock, cashboxMovements, returnInvoice, collection, supplierPayment, container, transfer, capture };
+module.exports = { customerStatement, supplierStatement, warehouseStock, cashboxMovements, returnInvoice, purchaseReturn, collection, supplierPayment, container, transfer, capture };

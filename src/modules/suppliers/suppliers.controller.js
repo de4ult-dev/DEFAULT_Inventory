@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const Supplier = require('./supplier');
 const PurchaseOrder = require('../purchasing/purchaseOrder');
 const SupplierPayment = require('../supplier-payments/supplierPayment');
+const PurchaseReturn = require('../purchase-returns/purchaseReturn');
 const OpeningBalance = require('../opening-balances/openingBalance');
 const { toDecimal } = require('../../shared/utils/money');
 
@@ -121,14 +122,15 @@ async function statement(req, res, next) {
       if (/^\d{4}-\d{2}-\d{2}$/.test(String(req.query.to))) to.setUTCHours(23, 59, 59, 999);
     }
     const wanted = String(req.query.type || '').toLowerCase();
-    const TYPES = { order: 'CONTAINER_ORDER', receipt: 'CONTAINER_RECEIPT', local: 'LOCAL_PURCHASE', payment: 'PAYMENT', opening: 'OPENING_BALANCE' };
+    const TYPES = { order: 'CONTAINER_ORDER', receipt: 'CONTAINER_RECEIPT', local: 'LOCAL_PURCHASE', return: 'PURCHASE_RETURN', payment: 'PAYMENT', opening: 'OPENING_BALANCE' };
     if (wanted && !TYPES[wanted]) return fail(res, 400, 'Invalid type.');
 
     const sid = sup._id;
-    const [orders, payments, openings] = await Promise.all([
+    const [orders, payments, openings, returns] = await Promise.all([
       PurchaseOrder.find({ supplierId: sid }).lean(),
       SupplierPayment.find({ supplierId: sid }).lean(),
       OpeningBalance.find({ kind: 'SUPPLIER', partyId: sid, status: 'POSTED' }).lean(),
+      PurchaseReturn.find({ supplierId: sid }).lean(),
     ]);
     const entries = [];
     for (const o of orders) {
@@ -145,6 +147,10 @@ async function statement(req, res, next) {
     }
     for (const p of payments) {
       entries.push({ entryType: 'PAYMENT', referenceNumber: p.number, date: p.date, status: p.status, currency: p.currency, amount: p.amount, effect: p.status === 'CANCELLED' ? 0 : -p.amount, notes: p.notes || '' });
+    }
+    for (const r of returns) {
+      // Goods sent back: what we owe goes down by the same amount, in the same currency.
+      entries.push({ entryType: 'PURCHASE_RETURN', referenceNumber: r.number, date: r.date, status: r.status, currency: r.currency, amount: r.totalAmount, effect: r.status === 'CANCELLED' ? 0 : -r.totalAmount });
     }
     for (const b of openings) {
       entries.push({ entryType: 'OPENING_BALANCE', referenceNumber: b.number, date: b.date, status: b.status, currency: b.currency, amount: b.amount, effect: b.amount, notes: b.notes || '' });
@@ -166,7 +172,8 @@ async function statement(req, res, next) {
     if (!openingTaken) { opening.usd = run.usd.toDecimalPlaces(2).toNumber(); opening.kz = run.kz.toDecimalPlaces(2).toNumber(); }
     const closing = { usd: run.usd.toDecimalPlaces(2).toNumber(), kz: run.kz.toDecimalPlaces(2).toNumber() };
     const charged = { usd: 0, kz: 0 }; const paid = { usd: 0, kz: 0 };
-    out.forEach((e) => { if (e.effect > 0) charged[key(e.currency)] += e.effect; if (e.effect < 0) paid[key(e.currency)] -= e.effect; });
+    // "paid" is cash actually paid out: a purchase return lowers what we owe, it is not a payment.
+    out.forEach((e) => { if (e.effect > 0) charged[key(e.currency)] += e.effect; if (e.effect < 0 && e.entryType !== 'PURCHASE_RETURN') paid[key(e.currency)] -= e.effect; });
     const data = wanted ? out.filter((e) => e.entryType === TYPES[wanted]) : out;
 
     // Whole-history check against the stored balance (not limited by from/to)

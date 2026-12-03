@@ -21,6 +21,7 @@ router.get('/sources/:id', authorizeRoles(...READ_ROLES), ctrl.returnable);
 
 router.get('/', authorizeRoles(...READ_ROLES), ctrl.list);
 router.post('/', authorizeRoles(...WRITE_ROLES), ctrl.create);
+router.get('/:id/export', authorizeRoles(...READ_ROLES), require('../../shared/export/documents').purchaseReturn);
 router.get('/:id', authorizeRoles(...READ_ROLES), ctrl.getOne);
 router.post('/:id/cancel', authorizeRoles(...WRITE_ROLES), ctrl.cancel);
 

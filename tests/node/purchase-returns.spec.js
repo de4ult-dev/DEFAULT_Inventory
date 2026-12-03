@@ -4,6 +4,7 @@ const { connect, disconnect, makeUser, api } = require('../helpers/http');
 const seed = require('../helpers/seed');
 const Cashbox = require('../../src/modules/treasury/cashbox');
 const AuditLog = require('../../src/shared/models/auditLog');
+const ExcelJS = require('exceljs');
 
 let admin, mgr, acc, whTok, whUser, sales, viewer, loc, ext, pk, pu, lp, receipt, w2;
 before(async () => {
@@ -39,6 +40,8 @@ const stockOf = async (p) => (await seed.getProduct(admin, p.id)).stock;
 const owed = async (s) => { const x = await seed.getSupplier(admin, s.id); return { usd: x.balanceUsd, kz: x.balanceKz }; };
 const credit = async (s) => { const x = await seed.getSupplier(admin, s.id); return { usd: x.creditUsd, kz: x.creditKz }; };
 const ret = (token, body) => api(token).post('/api/purchase-returns').send(body);
+const bin = (res, cb) => { const c = []; res.on('data', (d) => c.push(d)); res.on('end', () => cb(null, Buffer.concat(c))); };
+const get = (t, url) => api(t).get(url).buffer(true).parse(bin);
 
 describe('purchase returns: roles and the source document', () => {
   it('login and roles', async () => {
@@ -178,5 +181,40 @@ describe('purchase returns: drafts and warehouses', () => {
     const body = { sourceId: rec.id, warehouseId: w2.id, items: [{ productId: pu.id, quantity: 1 }] };
     assert.equal((await ret(whTok, body)).status, 403);
     assert.equal((await api(admin).post('/api/purchase-returns').send(body)).status, 201, 'a super admin is never blocked');
+  });
+});
+
+describe('purchase returns: printable document and supplier statement', () => {
+  it('PDF and Excel, English and Arabic; bad id 400, unknown 404, no login 401', async () => {
+    const r = await ret(admin, { sourceId: receipt.id, items: [{ productId: pu.id, quantity: 1 }], reason: 'damaged on arrival' });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    const d = r.body.data;
+    assert.equal((await api().get(`/api/purchase-returns/${d.id}/export`)).status, 401);
+    assert.equal((await api(admin).get('/api/purchase-returns/bad/export')).status, 400);
+    assert.equal((await api(admin).get('/api/purchase-returns/64b000000000000000000000/export')).status, 404);
+    for (const lang of ['en', 'ar']) {
+      const pdf = await get(admin, `/api/purchase-returns/${d.id}/export?lang=${lang}`);
+      assert.equal(pdf.status, 200, `pdf ${lang}`);
+      assert.equal(pdf.body.slice(0, 5).toString(), '%PDF-');
+      assert.match(pdf.headers['content-disposition'], /filename="PurchaseReturn-/);
+    }
+    const x = await get(admin, `/api/purchase-returns/${d.id}/export?format=xlsx&lang=ar`);
+    assert.equal(x.status, 200);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(x.body);
+    assert.equal(wb.worksheets[0].views[0].rightToLeft, true);
+    // the read rules of the document itself: a salesperson may not read it
+    assert.equal((await api(sales).get(`/api/purchase-returns/${d.id}/export`)).status, 403);
+  });
+  it('the supplier statement lists the return and still reconciles to the stored balance', async () => {
+    const st = await api(admin).get(`/api/suppliers/${ext.id}/statement`);
+    assert.equal(st.status, 200, JSON.stringify(st.body));
+    const rows = st.body.data.filter((e) => e.entryType === 'PURCHASE_RETURN');
+    assert.ok(rows.length >= 1, 'the return shows on the statement');
+    assert.ok(rows.every((e) => e.effect <= 0), 'a return lowers what we owe');
+    assert.deepEqual(st.body.reconciliation.difference, { usd: 0, kz: 0 }, 'the statement adds up to the stored balance');
+    const only = await api(admin).get(`/api/suppliers/${ext.id}/statement?type=return`);
+    assert.equal(only.status, 200);
+    assert.ok(only.body.data.every((e) => e.entryType === 'PURCHASE_RETURN'));
   });
 });
