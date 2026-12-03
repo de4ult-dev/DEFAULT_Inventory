@@ -67,6 +67,9 @@ function toDto(inv, returned = { usd: 0, kz: 0 }) {
     collected,
     open,
     grossTotal: { usd: inv.totals.usd, kz: inv.totals.kz },
+    // Only a cash sale paid with change carries these; every other invoice has zero here.
+    amountReceived: { usd: r2((inv.amountReceived && inv.amountReceived.usd) || 0), kz: r2((inv.amountReceived && inv.amountReceived.kz) || 0) },
+    change: { usd: r2((inv.change && inv.change.usd) || 0), kz: r2((inv.change && inv.change.kz) || 0) },
     returned: { usd: r2(returned.usd || 0), kz: r2(returned.kz || 0) },
     status: STATUS[status],
     rawStatus: inv.status,
@@ -210,6 +213,8 @@ async function exportOne(req, res, next) {
         { label: L('collected'), ...d.collected },
         { label: L('open'), bold: true, ...d.open },
         ...((d.returned.usd || d.returned.kz) ? [{ label: L('returned'), ...d.returned }] : []),
+        ...((d.amountReceived.usd || d.amountReceived.kz) ? [{ label: L('received'), ...d.amountReceived }] : []),
+        ...((d.change.usd || d.change.kz) ? [{ label: L('change'), ...d.change }] : []),
       ],
       notes: d.notes,
     }));
@@ -229,6 +234,15 @@ async function create(req, res, next) {
     for (const it of b.items) {
       if (!it || !validId(it.productId)) return fail(res, 400, 'Each item needs a valid productId.');
       if (!(Number(it.quantity) > 0)) return fail(res, 400, 'Each item needs a quantity greater than zero.');
+    }
+    let amountReceived = null;
+    if (b.amountReceived !== undefined && b.amountReceived !== null) {
+      const r = b.amountReceived;
+      if (typeof r !== 'object' || Array.isArray(r)) return fail(res, 400, 'amountReceived must be { usd, kz }.');
+      const usd = Number(r.usd || 0);
+      const kz = Number(r.kz || 0);
+      if (!Number.isFinite(usd) || !Number.isFinite(kz) || usd < 0 || kz < 0) return fail(res, 400, 'amountReceived must be a non-negative number per currency.');
+      amountReceived = { usd, kz };
     }
     const payments = Array.isArray(b.payments) ? b.payments : [];
     for (const p of payments) {
@@ -250,6 +264,7 @@ async function create(req, res, next) {
       priceList: b.priceList || null,
       items: b.items,
       payments,
+      amountReceived,
       notes: b.notes || '',
       performedBy: req.user._id,
       date,

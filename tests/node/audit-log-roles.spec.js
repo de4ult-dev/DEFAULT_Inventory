@@ -56,6 +56,17 @@ describe('audit log: every role that writes', () => {
     assert.ok(whRow, 'the product the warehouse user created is not in the log');
   });
 
+  it('expense and cashbox movement rows name the cashbox, never its id', async () => {
+    const rows = (await api(admin).get('/api/audit-logs?limit=200')).body.data;
+    const expenses = rows.filter((r) => r.typeCode === 'Expense');
+    const moves = rows.filter((r) => r.typeCode === 'CashMove');
+    assert.ok(expenses.length >= 2 && moves.length >= 2, JSON.stringify({ expenses: expenses.length, moves: moves.length }));
+    for (const r of [...expenses, ...moves]) {
+      assert.equal(r.party, 'Roles box', `${r.typeCode} ${r.action} has party ${JSON.stringify(r.party)}`);
+      assert.ok(!/^[0-9a-f]{24}$/i.test(r.party), 'a raw id is never the party');
+    }
+  });
+
   it('the user filter keeps the rows of one person apart', async () => {
     for (const [role, user] of Object.entries(users)) {
       if (role === 'VIEWER') continue;

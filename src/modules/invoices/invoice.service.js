@@ -244,9 +244,22 @@ async function applyPaymentToInvoice({
     return payment;
 }
 
+// The amount a cashier was handed, as { usd, kz }. Null when the sale was not paid with change.
+function normalizeReceived(v) {
+    if (v === null || v === undefined) return null;
+    const usd = Number(v.usd || 0);
+    const kz = Number(v.kz || 0);
+    if (!Number.isFinite(usd) || !Number.isFinite(kz) || usd < 0 || kz < 0) {
+        throw httpErr(400, 'amountReceived must be a non-negative number per currency.');
+    }
+    if (usd === 0 && kz === 0) return null;
+    return { usd, kz };
+}
+
 async function createInvoice({
     customerId = null,
     isWalkIn = false,
+    amountReceived = null,
     type = 'CASH',
     priceList = null,
     items = [],
@@ -378,6 +391,29 @@ async function createInvoice({
                     ? type
                     : 'CASH';
 
+        // A cash sale paid with change: the customer hands over more than the total, the cashbox takes the total and
+        // the difference goes back to them. One currency only, never converted, and it has to cover the total.
+        const received = normalizeReceived(amountReceived);
+        let change = { usd: 0, kz: 0 };
+        let paymentsToApply = payments;
+        if (received) {
+            const cur = received.usd > 0 ? 'usd' : 'kz';
+            const other = cur === 'usd' ? 'kz' : 'usd';
+            const name = cur === 'usd' ? 'USD' : 'Kz';
+            if (received[other] > 0) throw httpErr(400, 'Enter the amount received in one currency only; nothing is converted.');
+            if (toDecimal(finalTotals[cur]).isZero()) {
+                throw httpErr(400, `The invoice is not in ${name}; the amount received must be in the invoice's currency.`);
+            }
+            if (toDecimal(received[cur]).lt(toDecimal(finalTotals[cur]))) {
+                throw httpErr(400, `The amount received (${received[cur]} ${name}) is less than the total (${finalTotals[cur]} ${name}).`);
+            }
+            if (!Array.isArray(payments) || payments.length !== 1) {
+                throw httpErr(400, 'A cash sale with an amount received takes one payment into one cashbox.');
+            }
+            change[cur] = Number((received[cur] - Number(finalTotals[cur])).toFixed(2));
+            paymentsToApply = [{ ...payments[0], amount: Number(finalTotals[cur]) }];
+        }
+
         const trackCustomerDebt = Boolean(customer) && !isWalkIn;
 
         const invoice = new Invoice({
@@ -390,6 +426,8 @@ async function createInvoice({
             totals: finalTotals,
             paidAmount: { usd: 0, kz: 0 },
             remainingAmount: { usd: finalTotals.usd, kz: finalTotals.kz },
+            amountReceived: received || { usd: 0, kz: 0 },
+            change,
             status: 'UNPAID',
             warehouseId: sellFrom.id,
             notes,
@@ -431,7 +469,7 @@ async function createInvoice({
         }
 
         const createdPayments = [];
-        for (const pmt of payments) {
+        for (const pmt of paymentsToApply) {
             const createdPmt = await applyPaymentToInvoice({
                 invoice,
                 customer: trackCustomerDebt ? customer : null,
@@ -476,6 +514,8 @@ async function createInvoice({
                     number: invoice.number,
                     type: invoice.type,
                     totals: invoice.totals,
+                    amountReceived: invoice.amountReceived,
+                    change: invoice.change,
                     paidAmount: invoice.paidAmount,
                     remainingAmount: invoice.remainingAmount,
                     status: invoice.status,

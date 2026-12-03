@@ -105,6 +105,7 @@ async function recordCashMovement(
         entityId: cashMove._id,
         entityNumber: referenceNumber || String(cashMove._id),
         action: direction === 'IN' ? 'CREATE' : 'POST',
+        party: cashbox.name,
         reason: reason || description || `${direction} ${category}`,
         before: { cashboxId: cashbox._id, balance: balanceBefore },
         after: { cashboxId: cashbox._id, balance: balanceAfter, cashMoveId: cashMove._id },

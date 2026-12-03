@@ -137,6 +137,7 @@ async function createExpense({
             }], { session });
             await logAudit({
                 entityType: 'Expense', entityId: pendingDoc._id, entityNumber: pendingDoc.number, action: 'CREATE',
+                party: cashbox.name,
                 reason: description || `Expense ${pendingDoc.number} waiting for approval`, before: null,
                 after: { number: pendingDoc.number, category: pendingDoc.category, status: 'PENDING', amount: pendingDoc.amount, currency: pendingDoc.currency, paidAmount: pendingDoc.paidAmount, paidCurrency: pendingDoc.paidCurrency },
                 performedBy, timestamp: date,
@@ -470,6 +471,7 @@ async function editExpense({ expenseId, changes = {}, userRole = null, performed
 
         await logAudit({
             entityType: 'Expense', entityId: expense._id, entityNumber: expense.number, action: 'UPDATE',
+            party: cashbox ? cashbox.name : '',
             reason: touchesMoney ? 'Edited expense (money changed)' : 'Edited expense',
             before,
             after: {
@@ -513,6 +515,7 @@ async function approveExpense({ expenseId, userRole = null, performedBy = null, 
         await expense.save({ session });
         await logAudit({
             entityType: 'Expense', entityId: expense._id, entityNumber: expense.number, action: 'POST',
+            party: cashRes.cashbox ? cashRes.cashbox.name : '',
             reason: `Approved expense ${expense.number}`, before: { status: 'PENDING' },
             after: { status: 'POSTED', approvedBy: String(performedBy), paidAmount: expense.paidAmount, paidCurrency: expense.paidCurrency },
             performedBy, timestamp: date,

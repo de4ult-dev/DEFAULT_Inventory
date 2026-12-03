@@ -49,6 +49,16 @@ const invoiceSchema = new mongoose.Schema(
       usd: { type: Number, default: 0, min: 0 },
       kz: { type: Number, default: 0, min: 0 },
     },
+    // A cash sale where the customer handed over more than the total: what they gave, and what went back.
+    // The extra is change: not a payment, not a customer credit, and nothing is converted between currencies.
+    amountReceived: {
+      usd: { type: Number, default: 0, min: 0 },
+      kz: { type: Number, default: 0, min: 0 },
+    },
+    change: {
+      usd: { type: Number, default: 0, min: 0 },
+      kz: { type: Number, default: 0, min: 0 },
+    },
     status: {
       type: String,
       enum: ['PAID', 'UNPAID', 'PARTIAL', 'CANCELLED'],
