@@ -64,6 +64,27 @@ function convertWithManualRate(amount, fromCurrency, toCurrency, manualRate, dec
     };
 }
 
+/**
+ * A line discount, in percent. It is a price concession, so giving one takes the same permission as a custom
+ * unit price: the signed-in user's role, never a flag in the body. Zero is always allowed.
+ */
+function resolveDiscountPercent(raw, canOverride = false, sku = '') {
+    if (raw === null || raw === undefined || raw === '') return 0;
+    const dec = toDecimal(raw);
+    if (dec.lt(0) || dec.gt(100)) {
+        const err = new Error(`Discount must be between 0 and 100 for product ${sku}.`);
+        err.statusCode = 400;
+        throw err;
+    }
+    const pct = dec.toDecimalPlaces(2).toNumber();
+    if (pct > 0 && !canOverride) {
+        const err = new Error(`A line discount is not permitted for your role (product ${sku}).`);
+        err.statusCode = 403;
+        throw err;
+    }
+    return pct;
+}
+
 function resolveUnitPrice(product, priceList = 'CASH', explicitPrice = null, canOverride = false) {
     if (explicitPrice !== null && explicitPrice !== undefined) {
         if (!canOverride) {
@@ -341,7 +362,11 @@ async function createInvoice({
 
             const unitPrice = resolveUnitPrice(product, effectivePriceList, rawItem.unitPrice, canOverride);
             const cleanQty = qtyDec.toDecimalPlaces(6).toNumber();
-            const lineTotal = mulMoney(cleanQty, unitPrice, 2);
+            const discountPercent = resolveDiscountPercent(rawItem.discountPercent, canOverride, product.sku);
+            // The line total is what the customer pays for the line: the price after its own discount.
+            const lineTotal = discountPercent
+                ? toDecimal(mulMoney(cleanQty, unitPrice, 2)).times(toDecimal(100 - discountPercent)).div(100).toDecimalPlaces(2).toNumber()
+                : mulMoney(cleanQty, unitPrice, 2);
 
             const stockRes = await deductStock(
                 {
@@ -373,6 +398,7 @@ async function createInvoice({
                 nameSnapshot: product.name,
                 quantity: cleanQty,
                 unitPrice,
+                discountPercent,
                 currency: product.currency,
                 lineTotal,
                 unitCostSnapshot: stockRes.stockMove.unitCost,

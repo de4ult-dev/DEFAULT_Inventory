@@ -30,24 +30,48 @@ function make(getOneName, loadHandler, build) {
   };
 }
 
-const items = (L, rows) => ({
-  heading: L('items'),
-  columns: [
-    { key: 'name', label: L('item'), weight: 4 },
-    { key: 'qty', label: L('qty'), weight: 1, align: 'end' },
-    { key: 'price', label: L('unitPrice'), weight: 2, align: 'end', kind: 'money' },
-    { key: 'total', label: L('lineTotal'), weight: 2, align: 'end', kind: 'money' },
-  ],
-  rows,
-});
+// The item table every document shares. The discount column appears only when a line actually carries one, so
+// documents without discounts print exactly as before.
+const items = (L, rows) => {
+  const withDiscount = rows.some((r) => r.disc !== undefined);
+  return {
+    heading: L('items'),
+    columns: [
+      { key: 'name', label: L('item'), weight: 4 },
+      { key: 'qty', label: L('qty'), weight: 1, align: 'end' },
+      { key: 'price', label: L('unitPrice'), weight: 2, align: 'end', kind: 'money' },
+      ...(withDiscount ? [{ key: 'disc', label: L('discount'), weight: 1, align: 'end' }] : []),
+      { key: 'total', label: L('lineTotal'), weight: 2, align: 'end', kind: 'money' },
+    ],
+    rows,
+  };
+};
+
+// What the discounts took off a document's lines, per currency.
+const discountOff = (lines) => {
+  const off = { usd: 0, kz: 0 };
+  for (const i of lines || []) {
+    if (!i.discountPercent) continue;
+    const value = Number(i.quantity) * Number(i.unitPrice) - Number(i.lineTotal || 0);
+    if (String(i.currency).toUpperCase() === 'USD') off.usd += value; else off.kz += value;
+  }
+  off.usd = Math.round(off.usd * 100) / 100;
+  off.kz = Math.round(off.kz * 100) / 100;
+  return off;
+};
 
 const returnInvoice = make('returns', () => require('../../modules/returns/returns.controller').getOne, (d, L) => ({
   fileName: 'Return', title: L('returnInvoice'), number: d.number, status: d.status === 'CANCELLED' ? 'Cancelled' : 'Posted',
   meta: [[L('customer'), d.customer || ''], [L('date'), d.date], [L('invoice'), d.invoiceNumber || ''], [L('reason'), d.reason || '']],
   tables: [items(L, (d.items || []).map((i) => ({
-    name: `${i.sku ? `${i.sku}  ` : ''}${i.name || ''}`, qty: i.quantity, price: money(i.unitPrice, i.currency), total: money(i.lineTotal, i.currency),
+    name: `${i.sku ? `${i.sku}  ` : ''}${i.name || ''}`, qty: i.quantity, price: money(i.unitPrice, i.currency),
+    disc: i.discountPercent ? `${num(i.discountPercent)}%` : '-',
+    total: money(i.lineTotal, i.currency),
   })))],
-  totals: [{ label: L('total'), bold: true, ...d.total }, { label: L('refunded'), ...d.refunded }, { label: L('credited'), ...d.credited }],
+  totals: [
+    ...((discountOff(d.items).usd || discountOff(d.items).kz) ? [{ label: L('discount'), ...discountOff(d.items) }] : []),
+    { label: L('total'), bold: true, ...d.total }, { label: L('refunded'), ...d.refunded }, { label: L('credited'), ...d.credited },
+  ],
   notes: d.cancelReason || '',
 }));
 

@@ -40,8 +40,8 @@ function toDto(r, withItems = false) {
   if (withItems) {
     dto.items = (r.items || []).map((i) => ({
       productId: String(i.productId), sku: i.skuSnapshot, name: i.nameSnapshot,
-      quantity: i.quantity, unitPrice: i.unitPrice, currency: i.currency,
-      lineTotal: i.lineTotal, stockBucket: i.stockBucket,
+      quantity: i.quantity, unitPrice: i.unitPrice, discountPercent: i.discountPercent || 0,
+      currency: i.currency, lineTotal: i.lineTotal, stockBucket: i.stockBucket,
     }));
   }
   return dto;

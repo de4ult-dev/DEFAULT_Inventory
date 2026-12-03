@@ -38,6 +38,13 @@ const invoiceItemSchema = new mongoose.Schema(
             enum: ['PRICE_LIST', 'MANUAL_OVERRIDE'],
             default: 'PRICE_LIST',
         },
+        // A discount on this line, in percent of the line's price. The line total is stored after it.
+        discountPercent: {
+            type: Number,
+            default: 0,
+            min: [0, 'Discount cannot be negative'],
+            max: [100, 'Discount cannot be more than 100%'],
+        },
         currency: {
             type: String,
             enum: ['USD', 'Kz'],

@@ -33,6 +33,13 @@ const returnItemSchema = new mongoose.Schema(
       required: true,
       min: 0,
     },
+    // The discount the line was sold with. A refund is what the customer actually paid for it.
+    discountPercent: {
+      type: Number,
+      default: 0,
+      min: [0, 'Discount cannot be negative'],
+      max: [100, 'Discount cannot be more than 100%'],
+    },
     currency: {
       type: String,
       enum: ['USD', 'Kz'],

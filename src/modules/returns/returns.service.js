@@ -112,7 +112,11 @@ async function getReturnedQtyByProduct(invoiceId, session = null) {
     return out;
 }
 
-/** Quantity sold per product on one invoice: { productId: { qty, unitPrice, unitCost } } */
+/**
+ * What was sold per product on one invoice: { productId: { qty, unitPrice, unitCost, discountPercent } }.
+ * A product can be on more than one line with different discounts, so the discount kept here is the weighted one:
+ * netTotal / grossTotal. Refunding any quantity at that rate returns exactly what was paid for those units.
+ */
 async function getSoldByProduct(invoiceId, session = null) {
     const q = InvoiceItem.find({ invoiceId });
     if (session) q.session(session);
@@ -120,8 +124,16 @@ async function getSoldByProduct(invoiceId, session = null) {
     const out = {};
     for (const r of rows) {
         const k = String(r.productId);
-        if (!out[k]) out[k] = { qty: 0, unitPrice: r.unitPrice, unitCost: r.unitCostSnapshot || 0 };
+        if (!out[k]) out[k] = { qty: 0, unitPrice: r.unitPrice, unitCost: r.unitCostSnapshot || 0, gross: 0, net: 0 };
         out[k].qty = toDecimal(out[k].qty).plus(r.quantity).toNumber();
+        out[k].gross = toDecimal(out[k].gross).plus(toDecimal(r.quantity).times(r.unitPrice)).toNumber();
+        out[k].net = toDecimal(out[k].net).plus(r.lineTotal || 0).toNumber();
+    }
+    for (const k of Object.keys(out)) {
+        const g = toDecimal(out[k].gross);
+        out[k].discountPercent = g.gt(0)
+            ? toDecimal(1).minus(toDecimal(out[k].net).div(g)).times(100).toDecimalPlaces(2).toNumber()
+            : 0;
     }
     return out;
 }
@@ -215,6 +227,7 @@ async function createReturnInvoice({
             const cleanQty = qtyDec.toDecimalPlaces(6).toNumber();
 
             let unitPrice;
+            let discountPercent = 0;
             let linkedCost = null;
             if (linkedInvoice) {
                 const key = String(product._id);
@@ -229,11 +242,15 @@ async function createReturnInvoice({
                     throw httpErr(400, `Cannot return ${requestedByProduct[key]} of ${product.sku}: only ${left.toNumber()} left to return on invoice ${linkedInvoice.number}.`);
                 }
                 unitPrice = line.unitPrice;
+                // The refund follows what the customer paid: a line sold with a discount comes back net of it.
+                discountPercent = line.discountPercent || 0;
                 linkedCost = line.unitCost;
             } else {
                 unitPrice = resolveReturnUnitPrice(product, effectivePriceList, rawItem.unitPrice, canOverride);
             }
-            const lineTotal = mulMoney(cleanQty, unitPrice, 2);
+            const lineTotal = discountPercent
+                ? toDecimal(mulMoney(cleanQty, unitPrice, 2)).times(toDecimal(100 - discountPercent)).div(100).toDecimalPlaces(2).toNumber()
+                : mulMoney(cleanQty, unitPrice, 2);
 
             const returnUnitCost =
                 rawItem.unitCost !== undefined && rawItem.unitCost !== null
@@ -270,6 +287,7 @@ async function createReturnInvoice({
                 stockBucket,
                 quantity: cleanQty,
                 unitPrice,
+                discountPercent,
                 currency: product.currency,
                 lineTotal,
                 unitCostSnapshot: returnUnitCost,

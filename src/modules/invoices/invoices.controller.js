@@ -14,6 +14,7 @@ const { canOverridePrice } = require('../../shared/utils/pricePermission');
 const { makeDraftHandlers, baseDto, httpErr } = require('../../shared/utils/drafts');
 const User = require('../users/user');
 const { amountInWords } = require('../../shared/export/words');
+const { num } = require('../../shared/export/format');
 
 const { sendExport } = require('../../shared/export');
 
@@ -95,7 +96,8 @@ async function returnedMap(ids) {
 
 const itemDto = (i) => ({
   productId: String(i.productId), sku: i.skuSnapshot, name: i.nameSnapshot,
-  quantity: i.quantity, unitPrice: i.unitPrice, currency: i.currency, lineTotal: i.lineTotal,
+  quantity: i.quantity, unitPrice: i.unitPrice, discountPercent: i.discountPercent || 0,
+  currency: i.currency, lineTotal: i.lineTotal,
 });
 const paymentDto = (p) => ({
   id: String(p._id), number: p.number, cashboxId: String(p.cashboxId), date: day(p.date),
@@ -183,6 +185,16 @@ async function exportOne(req, res, next) {
       qr = minted.url;
     }
     const money = (amount, cur) => (String(cur).toUpperCase() === 'USD' ? { usd: amount, kz: 0 } : { usd: 0, kz: amount });
+    // The money the discounts took off, per currency, so the page shows it before the total.
+    const discountTotals = items.reduce((acc, i) => {
+      if (!i.discountPercent) return acc;
+      const gross = Number(i.quantity) * Number(i.unitPrice);
+      const off = gross - Number(i.lineTotal);
+      if (String(i.currency).toUpperCase() === 'USD') acc.usd += off; else acc.kz += off;
+      return acc;
+    }, { usd: 0, kz: 0 });
+    discountTotals.usd = Math.round(discountTotals.usd * 100) / 100;
+    discountTotals.kz = Math.round(discountTotals.kz * 100) / 100;
     return await sendExport(req, res, (lang, L) => ({
       fileName: 'Invoice',
       title: L('invoice'),
@@ -202,12 +214,14 @@ async function exportOne(req, res, next) {
             { key: 'name', label: L('item'), weight: 4 },
             { key: 'qty', label: L('qty'), weight: 1, align: 'end' },
             { key: 'price', label: L('unitPrice'), weight: 2, align: 'end', kind: 'money' },
+            { key: 'disc', label: L('discount'), weight: 1, align: 'end' },
             { key: 'total', label: L('lineTotal'), weight: 2, align: 'end', kind: 'money' },
           ],
           rows: items.map((i) => ({
             name: `${i.skuSnapshot ? `${i.skuSnapshot}  ` : ''}${i.nameSnapshot || ''}`,
             qty: i.quantity,
             price: money(i.unitPrice, i.currency),
+            disc: i.discountPercent ? `${num(i.discountPercent)}%` : '-',
             total: money(i.lineTotal, i.currency),
           })),
         },
@@ -222,6 +236,8 @@ async function exportOne(req, res, next) {
         }] : []),
       ],
       totals: [
+        // What the discounts took off, per currency, before the total the customer pays.
+        ...(discountTotals.usd || discountTotals.kz ? [{ label: L('discount'), ...discountTotals }] : []),
         { label: L('total'), bold: true, ...d.total },
         { label: L('collected'), ...d.collected },
         { label: L('open'), bold: true, ...d.open },
@@ -335,7 +351,11 @@ async function cleanDraft(b, user) {
     // Same rule as a real invoice: a custom price is decided by the saver's role only.
     if (hasPrice && !canOverridePrice(user.role)) throw httpErr(403, 'Custom unitPrice is not permitted for your role.');
     if (hasPrice && !(Number(it.unitPrice) >= 0)) throw httpErr(400, 'unitPrice cannot be negative.');
-    items.push({ productId: it.productId, quantity: Number(it.quantity), unitPrice: hasPrice ? Number(it.unitPrice) : null });
+    // A line discount is a price concession too, so it follows the same rule as a custom price.
+    const hasDiscount = it.discountPercent !== undefined && it.discountPercent !== null && it.discountPercent !== '';
+    if (hasDiscount && !(Number(it.discountPercent) >= 0 && Number(it.discountPercent) <= 100)) throw httpErr(400, 'discountPercent must be between 0 and 100.');
+    if (hasDiscount && Number(it.discountPercent) > 0 && !canOverridePrice(user.role)) throw httpErr(403, 'A line discount is not permitted for your role.');
+    items.push({ productId: it.productId, quantity: Number(it.quantity), unitPrice: hasPrice ? Number(it.unitPrice) : null, discountPercent: hasDiscount ? Number(it.discountPercent) : 0 });
   }
   const out = { warehouseId: b.warehouseId || null, customerId: b.customerId || null, type, priceList: b.priceList || null, items, notes: String(b.notes || '') };
   for (const k of ['date', 'dueDate']) {
