@@ -8,6 +8,7 @@ const exchangeDraftSchema = new mongoose.Schema(
     toProductId: { type: mongoose.Schema.Types.ObjectId, ref: 'Product', required: true },
     quantity: { type: Number, required: true, min: 0 },
     fromQuantity: { type: Number, default: null, min: 0 },
+    warehouseId: { type: mongoose.Schema.Types.ObjectId, ref: 'Warehouse', default: null },
     fromBucket: { type: String, enum: ['AVAILABLE', 'DAMAGED'], default: 'AVAILABLE' },
     exchangeRate: { type: Number, default: null },
     settlement: { type: mongoose.Schema.Types.Mixed, default: null },

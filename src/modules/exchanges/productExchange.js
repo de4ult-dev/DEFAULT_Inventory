@@ -35,6 +35,8 @@ const productExchangeSchema = new mongoose.Schema(
             enum: ['PENDING', 'POSTED', 'CANCELLED'],
             default: 'POSTED',
         },
+        // Warehouse both sides of the exchange use. null = main warehouse.
+        warehouseId: { type: mongoose.Schema.Types.ObjectId, ref: 'Warehouse', default: null },
         customerId: {
             type: mongoose.Schema.Types.ObjectId,
             ref: 'Customer',

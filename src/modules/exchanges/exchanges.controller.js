@@ -1,11 +1,13 @@
 const mongoose = require('mongoose');
 const ProductExchange = require('./productExchange');
 const ExchangeDraft = require('./exchangeDraft');
+const Warehouse = require('../warehouses/warehouse');
 const Customer = require('../customers/customer');
 const Product = require('../inventory/product');
 const { cleanSettlement } = require('./exchanges.settlement');
 const { makeDraftHandlers, baseDto, httpErr } = require('../../shared/utils/drafts');
 const { createProductExchange, cancelProductExchange } = require('./exchanges.service');
+const { assertWarehouseAccessOrDefault } = require('../warehouses/warehouses.core');
 const { createPendingExchange, completePendingExchange, cancelPendingExchange } = require('./exchanges.pending');
 
 const fail = (res, code, message) => res.status(code).json({ success: false, message });
@@ -25,6 +27,7 @@ function toDto(x) {
   return {
     id: String(x._id),
     ref: x.number,
+    warehouseId: x.warehouseId ? String(x.warehouseId) : null,
     customerId: x.customerId ? String(x.customerId) : null,
     customer: x.customerNameSnapshot || '',
     fromProduct: x.incoming?.nameSnapshot || '',
@@ -91,7 +94,9 @@ async function create(req, res, next) {
     if (!qty || qty <= 0) return fail(res, 400, 'quantity must be greater than zero.');
     const fromQty = b.fromQuantity ? Number(b.fromQuantity) : qty;
 
+    await assertWarehouseAccessOrDefault(req.user, b.warehouseId || null);
     const args = {
+      warehouseId: b.warehouseId || null,
       customerId: b.customerId || null,
       outgoing: { productId: b.toProductId, quantity: qty, stockBucket: 'AVAILABLE' },
       incoming: { productId: b.fromProductId, quantity: fromQty, stockBucket: b.fromBucket || 'AVAILABLE' },
@@ -109,7 +114,10 @@ async function create(req, res, next) {
 }
 
 // ---- Drafts: saved exchanges that are not posted yet ----
-async function cleanDraft(b) {
+async function cleanDraft(b, user) {
+  if (b.warehouseId && !validId(b.warehouseId)) throw httpErr(400, 'Invalid warehouseId.');
+  if (b.warehouseId && !(await Warehouse.exists({ _id: b.warehouseId }))) throw httpErr(404, 'Warehouse not found.');
+  if (user) await assertWarehouseAccessOrDefault(user, b.warehouseId || null);
   if (!validId(b.fromProductId)) throw httpErr(400, 'Valid fromProductId is required.');
   if (!validId(b.toProductId)) throw httpErr(400, 'Valid toProductId is required.');
   if (b.customerId && !validId(b.customerId)) throw httpErr(400, 'Invalid customerId.');
@@ -128,6 +136,7 @@ async function cleanDraft(b) {
     date = new Date(b.date);
   }
   return {
+    warehouseId: b.warehouseId || null,
     customerId: b.customerId || null, fromProductId: b.fromProductId, toProductId: b.toProductId, quantity: qty,
     fromQuantity: fromQty, fromBucket: bucket, exchangeRate: b.exchangeRate ? Number(b.exchangeRate) : null,
     settlement, reason: String(b.reason || ''), date,
@@ -136,6 +145,7 @@ async function cleanDraft(b) {
 
 const draftDto = (d) => ({
   ...baseDto(d),
+  warehouseId: d.warehouseId ? String(d.warehouseId) : null,
   customerId: d.customerId ? String(d.customerId) : null,
   fromProductId: String(d.fromProductId), toProductId: String(d.toProductId),
   quantity: d.quantity, fromQuantity: d.fromQuantity || d.quantity, fromBucket: d.fromBucket,
@@ -153,7 +163,9 @@ const drafts = makeDraftHandlers({
   // body: { complete?: true, date? }. Posting makes a real exchange (EX-...): Pending, or Completed at once with complete:true.
   async post(d, body, user) {
     const date = body.date && !isNaN(new Date(body.date)) ? new Date(body.date) : (d.date || new Date());
+    await assertWarehouseAccessOrDefault(user, d.warehouseId || null);
     const args = {
+      warehouseId: d.warehouseId || null,
       customerId: d.customerId ? String(d.customerId) : null,
       outgoing: { productId: d.toProductId, quantity: d.quantity, stockBucket: 'AVAILABLE' },
       incoming: { productId: d.fromProductId, quantity: d.fromQuantity || d.quantity, stockBucket: d.fromBucket },
@@ -172,6 +184,8 @@ const drafts = makeDraftHandlers({
 async function complete(req, res, next) {
   try {
     if (!validId(req.params.id)) return fail(res, 400, 'Invalid exchange id.');
+    const cur = await ProductExchange.findById(req.params.id).select('warehouseId').lean();
+    if (cur) await assertWarehouseAccessOrDefault(req.user, cur.warehouseId || null);
     const { exchange } = await completePendingExchange({
       exchangeId: req.params.id,
       performedBy: req.user?._id || null,
@@ -187,8 +201,9 @@ async function cancel(req, res, next) {
     if (!validId(req.params.id)) return fail(res, 400, 'Invalid exchange id.');
     const reason = (req.body && req.body.reason) || '';
     const performedBy = req.user?._id || null;
-    const cur = await ProductExchange.findById(req.params.id).select('status').lean();
+    const cur = await ProductExchange.findById(req.params.id).select('status warehouseId').lean();
     if (!cur) return fail(res, 404, 'Exchange not found.');
+    await assertWarehouseAccessOrDefault(req.user, cur.warehouseId || null);
     const { exchange } = cur.status === 'PENDING'
       ? await cancelPendingExchange({ exchangeId: req.params.id, reason, performedBy })
       : await cancelProductExchange({ exchangeId: req.params.id, reason, performedBy });

@@ -42,6 +42,7 @@ async function receiveStock(
         referenceNumber = '',
         reason = '',
         allowInactiveProduct = false,
+        allowInactiveWarehouse = false,
         warehouseId = null,
         performedBy = null,
         date = new Date(),
@@ -87,7 +88,7 @@ async function receiveStock(
             assertSameCurrency(product.currency, currency, `stock receipt (${product.sku})`);
         }
 
-        const wh = await resolveWarehouse(warehouseId, session);
+        const wh = await resolveWarehouse(warehouseId, session, { allowInactive: allowInactiveWarehouse });
         const beforeSnapshot = {
             available: product.stock.available,
             damaged: product.stock.damaged,
@@ -182,6 +183,7 @@ async function deductStock(
         referenceNumber = '',
         reason = '',
         allowInactiveProduct = false,
+        allowInactiveWarehouse = false,
         warehouseId = null,
         performedBy = null,
         date = new Date(),
@@ -220,7 +222,7 @@ async function deductStock(
             assertSameCurrency(product.currency, currency, `stock deduction (${product.sku})`);
         }
 
-        const wh = await resolveWarehouse(warehouseId, session);
+        const wh = await resolveWarehouse(warehouseId, session, { allowInactive: allowInactiveWarehouse });
         const beforeSnapshot = {
             available: product.stock.available,
             damaged: product.stock.damaged,

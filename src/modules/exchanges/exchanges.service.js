@@ -8,6 +8,7 @@ const { mulMoney, toDecimal } = require('../../shared/utils/money');
 const { getNextSequence } = require('../../shared/services/sequence.service');
 const { logAudit } = require('../../shared/services/audit.service');
 const { cleanSettlement, applySettlement, reverseSettlement } = require('./exchanges.settlement');
+const { resolveWarehouse } = require('../warehouses/warehouses.core');
 
 const VALID_BUCKETS = ['AVAILABLE', 'DAMAGED'];
 
@@ -33,6 +34,7 @@ async function createProductExchange({
     exchangeRate = null,
     settlement = null,
     reason = '',
+    warehouseId = null,
     performedBy = null,
     date = new Date(),
 }) {
@@ -55,6 +57,7 @@ async function createProductExchange({
     const inBucket = normalizeBucket(incoming.stockBucket, 'AVAILABLE');
 
     return runInTransaction(async (session) => {
+        const wh = await resolveWarehouse(warehouseId, session);
         let customer = null;
         if (customerId) {
             customer = await Customer.findById(customerId).session(session);
@@ -120,6 +123,7 @@ async function createProductExchange({
                 referenceType: 'ADJUSTMENT',
                 referenceNumber: number,
                 reason: reason || `Product exchange out (${number})`,
+                warehouseId: wh.id,
                 performedBy,
                 date,
             },
@@ -136,6 +140,7 @@ async function createProductExchange({
                 referenceType: 'ADJUSTMENT',
                 referenceNumber: number,
                 reason: reason || `Product exchange in (${number})`,
+                warehouseId: wh.id,
                 performedBy,
                 date,
             },
@@ -147,6 +152,7 @@ async function createProductExchange({
                 {
                     number,
                     status: 'POSTED',
+                    warehouseId: wh.id,
                     customerId: customer ? customer._id : null,
                     customerNameSnapshot: customer ? customer.name : '',
                     outgoing: {
@@ -254,6 +260,8 @@ async function cancelProductExchange({
                 referenceType: 'ADJUSTMENT',
                 referenceNumber: exchangeDoc.number,
                 reason: cancelReason,
+                warehouseId: exchangeDoc.warehouseId || null,
+                allowInactiveWarehouse: true,
                 performedBy,
                 date,
             },
@@ -270,6 +278,8 @@ async function cancelProductExchange({
                 referenceType: 'ADJUSTMENT',
                 referenceNumber: exchangeDoc.number,
                 reason: cancelReason,
+                warehouseId: exchangeDoc.warehouseId || null,
+                allowInactiveWarehouse: true,
                 performedBy,
                 date,
             },

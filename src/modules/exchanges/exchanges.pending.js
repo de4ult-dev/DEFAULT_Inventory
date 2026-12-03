@@ -8,6 +8,7 @@ const { mulMoney, toDecimal } = require('../../shared/utils/money');
 const { getNextSequence } = require('../../shared/services/sequence.service');
 const { logAudit } = require('../../shared/services/audit.service');
 const { cleanSettlement, applySettlement } = require('./exchanges.settlement');
+const { resolveWarehouse } = require('../warehouses/warehouses.core');
 
 const BUCKETS = ['AVAILABLE', 'DAMAGED'];
 
@@ -44,7 +45,7 @@ function side(product, qty, bucket, unitCost) {
  */
 async function createPendingExchange({
   customerId = null, outgoing, incoming, exchangeRate = null, settlement = null,
-  reason = '', performedBy = null, date = new Date(),
+  reason = '', warehouseId = null, performedBy = null, date = new Date(),
 }) {
   const settlementPlan = cleanSettlement(settlement, { customerId });
   if (!outgoing?.productId || !incoming?.productId) throw httpError(400, 'Both outgoing and incoming products are required.');
@@ -55,6 +56,7 @@ async function createPendingExchange({
   const inBucket = bucketOf(incoming.stockBucket);
 
   return runInTransaction(async (session) => {
+    const wh = await resolveWarehouse(warehouseId, session);
     let customer = null;
     if (customerId) {
       customer = await Customer.findById(customerId).session(session);
@@ -72,6 +74,7 @@ async function createPendingExchange({
     const [doc] = await ProductExchange.create([{
       number,
       status: 'PENDING',
+      warehouseId: wh.id,
       customerId: customer ? customer._id : null,
       customerNameSnapshot: customer ? customer.name : '',
       outgoing: side(outP, outgoing.quantity, outBucket, outP.cost || 0),
@@ -130,13 +133,13 @@ async function completePendingExchange({ exchangeId, performedBy = null, date = 
     await deductStock({
       productId: outP._id, quantity: outQty, unitCost: outUnitCost, currency: outP.currency,
       stockBucket: outBucket, referenceType: 'ADJUSTMENT', referenceNumber: doc.number,
-      reason: `${note} (out)`, performedBy, date,
+      reason: `${note} (out)`, warehouseId: doc.warehouseId || null, performedBy, date,
     }, session);
 
     await receiveStock({
       productId: inP._id, quantity: inQty, unitCost: inUnitCost, currency: inP.currency,
       stockBucket: inBucket, referenceType: 'ADJUSTMENT', referenceNumber: doc.number,
-      reason: `${note} (in)`, performedBy, date,
+      reason: `${note} (in)`, warehouseId: doc.warehouseId || null, performedBy, date,
     }, session);
 
     doc.outgoing = side(outP, outQty, outBucket, outUnitCost);
