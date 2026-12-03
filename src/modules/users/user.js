@@ -14,6 +14,8 @@ const userSchema = new mongoose.Schema(
             trim: true,
             lowercase: true,
         },
+        // The phone printed on the user form. Optional.
+        phone: { type: String, trim: true, default: '' },
         companyName: {
             type: String,
             required: [true, 'Company name is required'],

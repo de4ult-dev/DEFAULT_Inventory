@@ -17,6 +17,7 @@ function toDto(u) {
     id: String(u._id),
     fullName: u.fullName,
     email: u.email,
+    phone: u.phone || '',
     companyName: u.companyName,
     username: u.username,
     role: u.role,
@@ -25,6 +26,7 @@ function toDto(u) {
     effectivePermissions: perms.effectivePermissions(u),
     isActive: !!u.isActive,
     blockedWarehouseIds: (u.blockedWarehouseIds || []).map(String),
+
     aiAccess: u.aiAccess || 'NONE',
     lastLoginAt: u.lastLoginAt || null,
     status: !u.isActive ? 'SUSPENDED' : u.lockedAt ? 'LOCKED' : 'ACTIVE',
@@ -109,7 +111,12 @@ async function get(req, res, next) {
     if (!validId(req.params.id)) return fail(res, 400, 'Invalid user id.');
     const u = await User.findById(req.params.id).lean();
     if (!u) return fail(res, 404, 'User not found.');
-    res.json({ success: true, data: toDto(u) });
+    // The edit form's warehouse boxes: the warehouses this user may use, worked out from the blocked list.
+    const all = await Warehouse.find({}).select('_id').lean();
+    const blocked = new Set((u.blockedWarehouseIds || []).map(String));
+    const data = toDto(u);
+    data.warehouseIds = all.map((w) => String(w._id)).filter((id) => !blocked.has(id));
+    res.json({ success: true, data });
   } catch (err) { next(err); }
 }
 
@@ -137,8 +144,13 @@ async function create(req, res, next) {
     }
     const tempPassword = temp ? generateTempPassword() : null;
     const passwordHash = await hashPassword(temp ? tempPassword : b.password);
+    const allowed = await allowedWarehouses(b.warehouseIds);
+    if (allowed.error) return fail(res, 400, allowed.error);
     const u = await User.create({
-      fullName, email, username, passwordHash, role, permissions, modulePermissions, isActive: true,
+      fullName, email, username, passwordHash, role, permissions, modulePermissions,
+      isActive: b.isActive === undefined ? true : b.isActive !== false,
+      phone: String(b.phone || '').trim().slice(0, 40),
+      blockedWarehouseIds: allowed.blocked,
       mustChangePassword: temp || b.mustChangePassword === true,
       companyName: String(b.companyName || req.user.companyName || '').trim() || req.user.companyName,
     });
@@ -151,6 +163,18 @@ async function create(req, res, next) {
   }
 }
 
+// The form lists the warehouses a user may use; the model stores the ones they may not, so the two are turned
+// around here. SUPER_ADMIN is never blocked, so the list is ignored for that role.
+async function allowedWarehouses(ids) {
+  if (ids === undefined || ids === null) return { blocked: undefined };
+  if (!Array.isArray(ids)) return { error: 'warehouseIds must be a list of warehouse ids.' };
+  if (ids.some((x) => !validId(x))) return { error: 'warehouseIds must be a list of warehouse ids.' };
+  const all = await Warehouse.find({}).select('_id').lean();
+  const keep = new Set(ids.map(String));
+  if (ids.length && (await Warehouse.countDocuments({ _id: { $in: ids } })) !== ids.length) return { error: 'Unknown warehouse in warehouseIds.' };
+  return { blocked: all.map((w) => String(w._id)).filter((id) => !keep.has(id)) };
+}
+
 // PATCH /api/users/:id  (SUPER_ADMIN): fullName, email, role, permissions, isActive
 async function update(req, res, next) {
   try {
@@ -160,6 +184,12 @@ async function update(req, res, next) {
     const b = req.body || {};
     const before = snap(u);
     const self = String(u._id) === String(req.user._id);
+    if (b.phone !== undefined) u.phone = String(b.phone || '').trim().slice(0, 40);
+    if (b.warehouseIds !== undefined) {
+      const allowed = await allowedWarehouses(b.warehouseIds);
+      if (allowed.error) return fail(res, 400, allowed.error);
+      if (allowed.blocked) u.blockedWarehouseIds = allowed.blocked;
+    }
 
     if (b.fullName !== undefined) {
       const v = String(b.fullName).trim();
