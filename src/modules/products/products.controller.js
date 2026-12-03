@@ -10,6 +10,7 @@ const { loadLowStock, lowStockThreshold } = require('../settings/settings.servic
 const upload = require('../../shared/upload/files');
 const { logAudit } = require('../../shared/services/audit.service');
 const StockMove = require('../inventory/stockMove');
+const Warehouse = require('../warehouses/warehouse');
 
 // Product images: JPEG, PNG or WEBP, 5 MB, kept on the server disk and served only through the endpoint below.
 const IMAGE_DIR = 'products';
@@ -214,6 +215,21 @@ async function create(req, res, next) {
     if (minStock !== null && (Number.isNaN(minStock) || minStock < 0)) return fail(res, 400, 'Minimum stock must be a non-negative number.');
     const currency = b.currency === 'USD' ? 'USD' : 'Kz';
 
+    // The form's Opening stock panel takes a quantity per warehouse. Checked before the product is written, so a
+    // bad line never leaves a product behind with its opening stock missing.
+    const openingLines = [];
+    if (Array.isArray(b.openingStockByWarehouse) && b.openingStockByWarehouse.length) {
+      for (const row of b.openingStockByWarehouse) {
+        const qty = num(row && row.quantity);
+        if (Number.isNaN(qty) || qty < 0) return fail(res, 400, 'Each warehouse opening quantity must be a non-negative number.');
+        if (!row || !row.warehouseId || !mongoose.Types.ObjectId.isValid(row.warehouseId)) return fail(res, 400, 'Each opening line needs a valid warehouseId.');
+        if (!qty) continue;
+        const wh = await Warehouse.findById(row.warehouseId).lean();
+        if (!wh) return fail(res, 404, 'Warehouse not found.');
+        openingLines.push({ warehouseId: row.warehouseId, quantity: qty });
+      }
+    }
+
     const p = await Product.create({
       name: b.name,
       nameAr: String(b.nameAr || '').trim().slice(0, 200),
@@ -228,7 +244,22 @@ async function create(req, res, next) {
       isActive: b.isActive === false || String(b.status || '').toLowerCase() === 'inactive' ? false : true,
     });
 
-    if (opening > 0) {
+    // Without the per-warehouse panel, one openingStock goes to the default warehouse, which is what every
+    // existing caller sends.
+    if (openingLines.length) {
+      for (const line of openingLines) {
+        await receiveStock({
+          productId: p._id,
+          quantity: line.quantity,
+          unitCost: cost,
+          currency,
+          warehouseId: line.warehouseId,
+          referenceType: 'OPENING',
+          reason: 'Opening stock',
+          performedBy: req.user?._id || null,
+        });
+      }
+    } else if (opening > 0) {
       await receiveStock({
         productId: p._id,
         quantity: opening,
