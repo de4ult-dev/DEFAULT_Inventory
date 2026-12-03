@@ -13,6 +13,7 @@ function toDto(p) {
   return {
     id: String(p._id),
     name: p.name,
+    nameAr: p.nameAr || '',
     sku: p.sku,
     category: p.category || 'General',
     currency: p.currency,
@@ -54,7 +55,7 @@ async function list(req, res, next) {
     if (lowStock === 'true') q['stock.available'] = { $lte: lowStockThreshold() };
     if (search) {
       const rx = new RegExp(esc(search), 'i');
-      q.$or = [{ name: rx }, { sku: rx }, { category: rx }];
+      q.$or = [{ name: rx }, { nameAr: rx }, { sku: rx }, { category: rx }];
     }
     const rows = await Product.find(q).sort({ name: 1 }).lean();
     res.json({ success: true, total: rows.length, data: rows.map(toDto) });
@@ -153,6 +154,7 @@ async function create(req, res, next) {
 
     const p = await Product.create({
       name: b.name,
+      nameAr: String(b.nameAr || '').trim().slice(0, 200),
       sku: b.sku,
       category: b.category || 'General',
       currency,
@@ -187,6 +189,7 @@ async function update(req, res, next) {
     if (!p) return fail(res, 404, 'Product not found.');
 
     if (b.name !== undefined) p.name = b.name;
+    if (b.nameAr !== undefined) p.nameAr = String(b.nameAr || '').trim().slice(0, 200);
     if (b.sku !== undefined) p.sku = b.sku;
     if (b.category !== undefined) p.category = b.category || 'General';
 

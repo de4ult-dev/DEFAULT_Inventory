@@ -6,6 +6,7 @@ function toDto(c) {
   return {
     id: String(c._id),
     name: c.name,
+    nameAr: c.nameAr || '',
     company: c.company || '',
     email: c.email || '',
     phone: c.phone || '',
@@ -50,7 +51,7 @@ async function list(req, res, next) {
     if (status === 'inactive') q.isActive = false;
     if (search) {
       const rx = new RegExp(String(search).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-      q.$or = [{ name: rx }, { company: rx }, { phone: rx }, { city: rx }, { email: rx }];
+      q.$or = [{ name: rx }, { nameAr: rx }, { company: rx }, { phone: rx }, { city: rx }, { email: rx }];
     }
     const rows = await Customer.find(q).sort({ name: 1 }).lean();
     res.json({ success: true, total: rows.length, data: rows.map(toDto) });
@@ -91,6 +92,7 @@ async function create(req, res, next) {
 
     const c = await Customer.create({
       name: b.name,
+      nameAr: String(b.nameAr || '').trim().slice(0, 200),
       company: b.company || '',
       email: b.email || '',
       phone: b.phone,
@@ -113,7 +115,7 @@ async function update(req, res, next) {
     const c = await Customer.findById(req.params.id);
     if (!c) return fail(res, 404, 'Customer not found.');
 
-    for (const f of ['name', 'company', 'email', 'phone', 'city', 'address', 'notes']) {
+    for (const f of ['name', 'nameAr', 'company', 'email', 'phone', 'city', 'address', 'notes']) {
       if (b[f] !== undefined) c[f] = b[f];
     }
     if (b.tin !== undefined) c.taxId = b.tin;

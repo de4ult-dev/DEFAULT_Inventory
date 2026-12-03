@@ -15,6 +15,8 @@ const productSchema = new mongoose.Schema(
             required: [true, 'Product name is required'],
             trim: true,
         },
+        // Optional Arabic name, searched together with name.
+        nameAr: { type: String, trim: true, default: '' },
         category: {
             type: String,
             trim: true,

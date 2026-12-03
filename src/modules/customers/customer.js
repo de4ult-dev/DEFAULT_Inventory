@@ -15,6 +15,8 @@ const customerSchema = new mongoose.Schema(
             required: [true, 'Customer name is required'],
             trim: true,
         },
+        // Optional Arabic name, searched together with name.
+        nameAr: { type: String, trim: true, default: '' },
         type: {
             type: String,
             enum: ['CASH', 'CREDIT', 'WHOLESALE'],

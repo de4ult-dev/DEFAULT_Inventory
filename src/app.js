@@ -46,6 +46,7 @@ if (process.env.TRUST_PROXY) {
   app.set('trust proxy', /^\d+$/.test(t) ? Number(t) : t === 'true' ? true : t);
 }
 
+app.use(require('./shared/utils/errorCodes').errorCodeMiddleware);
 app.use(helmet());
 app.use(cors(corsOptions()));
 app.use(express.json({ limit: '10mb', verify: (req, res, buf) => { req.rawBody = buf; } }));
