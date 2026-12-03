@@ -34,14 +34,14 @@ describe('expenses: create', () => {
     assert.ok(r.body.data.includes('RENT') && r.body.data.includes('OTHER'));
   });
   it('validates', async () => {
-    assert.equal((await post(acc, '/api/expenses', exp({ cashboxId: 'x' }))).status, 400);
-    assert.equal((await post(acc, '/api/expenses', exp({ amount: 0 }))).status, 400);
-    assert.equal((await post(acc, '/api/expenses', exp({ category: 'PIZZA' }))).status, 400);
-    assert.equal((await post(acc, '/api/expenses', exp({ currency: 'EUR' }))).status, 400);
-    assert.equal((await post(acc, '/api/expenses', exp({ cashboxId: '64b000000000000000000000' }))).status, 404);
+    assert.equal((await post(admin, '/api/expenses', exp({ cashboxId: 'x' }))).status, 400);
+    assert.equal((await post(admin, '/api/expenses', exp({ amount: 0 }))).status, 400);
+    assert.equal((await post(admin, '/api/expenses', exp({ category: 'PIZZA' }))).status, 400);
+    assert.equal((await post(admin, '/api/expenses', exp({ currency: 'EUR' }))).status, 400);
+    assert.equal((await post(admin, '/api/expenses', exp({ cashboxId: '64b000000000000000000000' }))).status, 404);
   });
   it('a Kz expense from a Kz cashbox, same currency, no rate', async () => {
-    const r = await post(acc, '/api/expenses', exp());
+    const r = await post(admin, '/api/expenses', exp());
     assert.equal(r.status, 201, JSON.stringify(r.body));
     e1 = r.body.data;
     assert.match(e1.number, /^EXP-/);
@@ -54,9 +54,9 @@ describe('expenses: create', () => {
     assert.equal(await box(boxKz), 7500);
   });
   it('a USD expense from a Kz cashbox needs a rate, and shows what really left', async () => {
-    assert.equal((await post(acc, '/api/expenses', exp({ category: 'OFFICE', amount: 1, currency: 'USD' }))).status, 400);
+    assert.equal((await post(admin, '/api/expenses', exp({ category: 'OFFICE', amount: 1, currency: 'USD' }))).status, 400);
     assert.equal(await box(boxKz), 7500);
-    const r = await post(acc, '/api/expenses', exp({ category: 'OFFICE', amount: 1, currency: 'USD', exchangeRate: 900, isLumpSum: false, description: 'Office paper' }));
+    const r = await post(admin, '/api/expenses', exp({ category: 'OFFICE', amount: 1, currency: 'USD', exchangeRate: 900, isLumpSum: false, description: 'Office paper' }));
     assert.equal(r.status, 201, JSON.stringify(r.body));
     e2 = r.body.data;
     assert.equal(e2.amount, 1);
@@ -71,7 +71,7 @@ describe('expenses: create', () => {
     assert.equal((await post(mgr, '/api/expenses', exp({ amount: 999999 }))).status, 400);
     assert.equal((await post(mgr, '/api/expenses', exp({ cashboxId: String(boxUsd._id), currency: 'USD', amount: 80 }))).status, 400);
     await Cashbox.updateOne({ _id: boxUsd._id }, { isActive: false });
-    assert.equal((await post(acc, '/api/expenses', exp({ cashboxId: String(boxUsd._id), currency: 'USD', amount: 5 }))).status, 400);
+    assert.equal((await post(admin, '/api/expenses', exp({ cashboxId: String(boxUsd._id), currency: 'USD', amount: 5 }))).status, 400);
     await Cashbox.updateOne({ _id: boxUsd._id }, { isActive: true });
     assert.equal(await box(boxKz), 6600);
     assert.equal(await box(boxUsd), 50);
@@ -92,7 +92,7 @@ describe('expenses: read and cancel', () => {
     assert.equal((await api(viewer).get(`/api/expenses?cashboxId=${boxKz._id}`)).body.total, 2);
     assert.equal((await api(viewer).get('/api/expenses?search=december')).body.total, 1);
     const d = await api(viewer).get(`/api/expenses/${e1.id}`);
-    assert.equal(d.body.data.createdByName, 'Test ACCOUNTANT');
+    assert.equal(d.body.data.createdByName, 'Test SUPER_ADMIN');
     assert.equal((await api(viewer).get('/api/expenses/64b000000000000000000000')).status, 404);
     assert.equal((await api(viewer).get('/api/expenses/bad')).status, 400);
   });

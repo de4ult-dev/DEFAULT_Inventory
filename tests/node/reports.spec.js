@@ -31,8 +31,8 @@ before(async () => {
   // collection of 10 on the customer's balance
   ok(await api(acc).post('/api/collections').send({ customerId: cust.id, cashboxId: String(boxUsd._id), amount: 10 }));
   // expenses: 1500 Kz rent, 1 USD office
-  ok(await api(acc).post('/api/expenses').send({ category: 'RENT', amount: 1500, currency: 'Kz', cashboxId: String(boxKz._id) }));
-  ok(await api(acc).post('/api/expenses').send({ category: 'OFFICE', amount: 1, currency: 'USD', cashboxId: String(boxUsd._id) }));
+  ok(await api(admin).post('/api/expenses').send({ category: 'RENT', amount: 1500, currency: 'Kz', cashboxId: String(boxKz._id) }));
+  ok(await api(admin).post('/api/expenses').send({ category: 'OFFICE', amount: 1, currency: 'USD', cashboxId: String(boxUsd._id) }));
 });
 after(disconnect);
 

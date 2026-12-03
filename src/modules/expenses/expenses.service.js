@@ -33,11 +33,14 @@ function hasManagerApproval({ userRole = null } = {}) {
     return typeof userRole === 'string' && ['SUPER_ADMIN', 'MANAGER'].includes(userRole);
 }
 
-// When must a non-manager's expense wait for a manager? Kept in one place so the rule is easy to change.
-// Today: when the payout is more than the cashbox holds. Managers and super admins are never held
-// (they get the normal 400). Approval itself still needs the money to be there: no overdraft, ever.
+// When must an expense wait for a manager? Kept in one place so the rule is easy to change.
+// Today (Ahmed's ruling): every expense an accountant records waits, whatever the amount, and whether or
+// not the cashbox holds the money. Managers and super admins are never held (they get the normal 400 when
+// the money is not there). Approval itself still needs the money to be there: no overdraft, ever.
 function needsManagerApproval({ userRole, enoughMoney }) {
-    return !enoughMoney && !hasManagerApproval({ userRole });
+    if (hasManagerApproval({ userRole })) return false;
+    if (userRole === 'ACCOUNTANT') return true;
+    return !enoughMoney;
 }
 
 function getCashboxBalanceByCurrency(cashbox, currency) {
@@ -123,7 +126,7 @@ async function createExpense({
 
         const cashboxBalDec = getCashboxBalanceByCurrency(cashbox, cashbox.currency);
         const enoughMoney = !cashboxBalDec.lt(conv.convertedAmount);
-        if (!allowOverdraft && !enoughMoney && needsManagerApproval({ userRole, enoughMoney })) {
+        if (!allowOverdraft && needsManagerApproval({ userRole, enoughMoney })) {
             // Wait for a manager: the expense exists with a number but no cash moves yet.
             const pendingNumber = await getNextSequence('EXPENSE', 'EXP', session);
             const [pendingDoc] = await Expense.create([{

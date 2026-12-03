@@ -42,11 +42,11 @@ describe('expense categories', () => {
     assert.equal((await api(mgr).post('/api/expenses/categories').send({ name: 'fuel' })).status, 400);
     assert.equal((await api(mgr).put('/api/expenses/categories/FUEL').send({ name: 'Fuel and oil', defaultCurrency: 'USD' })).body.data.defaultCurrency, 'USD');
     assert.ok((await api(acc).get('/api/expenses/categories')).body.data.includes('FUEL'));
-    assert.equal((await mk(acc, { category: 'FUEL' })).status, 201);
+    assert.equal((await mk(admin, { category: 'FUEL' })).status, 201);
     assert.equal((await api(mgr).patch('/api/expenses/categories/FUEL/status').send({ isActive: 'no' })).status, 400);
     assert.equal((await api(mgr).patch('/api/expenses/categories/FUEL/status').send({ isActive: false })).body.data.isActive, false);
     assert.ok(!(await api(acc).get('/api/expenses/categories')).body.data.includes('FUEL'));
-    assert.equal((await mk(acc, { category: 'FUEL' })).status, 400);
+    assert.equal((await mk(admin, { category: 'FUEL' })).status, 400);
     const m = await api(mgr).get('/api/expenses/categories/manage');
     assert.equal(m.body.data.find((x) => x.code === 'FUEL').expenseCount, 1);
     assert.equal((await api(mgr).patch('/api/expenses/categories/OTHER/status').send({ isActive: false })).status, 400);
@@ -57,9 +57,9 @@ describe('expense categories', () => {
 
 describe('lump sum with period', () => {
   it('stores the period and validates it', async () => {
-    assert.equal((await mk(acc, { periodFrom: '2026-12-31', periodTo: '2026-12-01' })).status, 400);
-    assert.equal((await mk(acc, { periodFrom: 'bad' })).status, 400);
-    const r = await mk(acc, { periodFrom: '2026-12-01', periodTo: '2026-12-31', description: 'December rent' });
+    assert.equal((await mk(admin, { periodFrom: '2026-12-31', periodTo: '2026-12-01' })).status, 400);
+    assert.equal((await mk(admin, { periodFrom: 'bad' })).status, 400);
+    const r = await mk(admin, { periodFrom: '2026-12-01', periodTo: '2026-12-31', description: 'December rent' });
     assert.equal(r.status, 201, JSON.stringify(r.body));
     assert.equal(r.body.data.periodFrom, '2026-12-01');
     assert.equal(r.body.data.periodTo, '2026-12-31');
@@ -70,7 +70,7 @@ describe('lump sum with period', () => {
 describe('edit expense', () => {
   let e;
   it('text fields: any writer; money untouched', async () => {
-    e = (await mk(acc, { amount: 2000 })).body.data;
+    e = (await mk(admin, { amount: 2000 })).body.data;
     const before = await box(boxKz);
     const r = await api(acc).put(`/api/expenses/${e.id}`).send({ description: 'new text', category: 'OFFICE' });
     assert.equal(r.status, 200, JSON.stringify(r.body));

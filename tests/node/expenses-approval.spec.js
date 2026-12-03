@@ -99,13 +99,25 @@ describe('expenses: pending approval', () => {
     assert.equal((await api(admin).put(`/api/expenses/${r1.body.data.id}`).send({ description: 'x' })).status, 400);
     assert.equal(String(accUser._id).length > 0, true);
   });
-  it('an accountant with enough money posts normally, no notification', async () => {
-    await Cashbox.updateOne({ _id: boxKz._id }, { balance: 1000 });
+  it('an accountant with plenty of money in the cashbox still waits for approval', async () => {
+    await Cashbox.updateOne({ _id: boxKz._id }, { balance: 5000 });
     const before = (await mine(mgr, '?type=EXPENSE_PENDING')).total;
     const r = await api(acc).post('/api/expenses').send(exp({ amount: 200 }));
-    assert.equal(r.status, 201);
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.equal(r.body.data.rawStatus, 'PENDING', 'every accountant expense waits');
+    assert.equal(await bal(), 5000, 'no money moves while it waits');
+    assert.equal((await mine(mgr, '?type=EXPENSE_PENDING')).total, before + 1, 'managers are told');
+    // A manager can post it straight away: the money is there.
+    const ok = await api(mgr).post(`/api/expenses/${r.body.data.id}/approve`).send({});
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal(ok.body.data.rawStatus, 'POSTED');
+    assert.equal(await bal(), 4800);
+  });
+  it('a manager or super admin is never held: their own expense posts straight away', async () => {
+    await Cashbox.updateOne({ _id: boxKz._id }, { balance: 1000 });
+    const r = await api(admin).post('/api/expenses').send(exp({ amount: 100 }));
+    assert.equal(r.status, 201, JSON.stringify(r.body));
     assert.equal(r.body.data.rawStatus, 'POSTED');
-    assert.equal(await bal(), 800);
-    assert.equal((await mine(mgr, '?type=EXPENSE_PENDING')).total, before);
+    assert.equal(await bal(), 900);
   });
 });
