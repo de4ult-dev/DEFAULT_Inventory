@@ -87,7 +87,7 @@ describe('warehouses: stock per warehouse, product total is the sum', () => {
     assert.equal(m2.status, 200);
     assert.ok(m2.body.data.length >= 3);
     assert.ok(m2.body.data.every((m) => m.productId === prod.id));
-    assert.equal((await api(admin).get(`/api/warehouses/${w2.id}/movements?direction=out`)).body.data.length, 1);
+    assert.equal((await api(admin).get(`/api/warehouses/${w2.id}/movements?direction=out`)).body.data.length, 2, 'the deduct and the reclassify out');
     const def = (await api(admin).get('/api/warehouses')).body.data.find((x) => x.isDefault);
     const md = await api(admin).get(`/api/warehouses/${def.id}/movements`);
     assert.ok(md.body.data.length >= 2);

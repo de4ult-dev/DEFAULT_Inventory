@@ -33,7 +33,11 @@ describe('warehouse on invoices and returns', () => {
     assert.equal(await inW(w2), 6);
   });
   it('an invoice can sell from another warehouse; it cannot oversell it', async () => {
-    assert.equal((await inv(sales, { warehouseId: w2.id, items: [{ productId: prod.id, quantity: 7 }] })).status, 400);
+    const before = await inW(w2);
+    const over = await inv(sales, { warehouseId: w2.id, items: [{ productId: prod.id, quantity: 7 }] });
+    assert.equal(over.status, 400, JSON.stringify(over.body));
+    assert.equal(await inW(w2), before, 'a refused invoice must leave the warehouse untouched');
+    assert.equal(before, 6, 'warehouse stock before selling');
     const r = await inv(sales, { warehouseId: w2.id, items: [{ productId: prod.id, quantity: 4 }] });
     assert.equal(r.status, 201, JSON.stringify(r.body));
     assert.equal(r.body.data.warehouseId, w2.id);
@@ -72,7 +76,11 @@ describe('warehouse on invoices and returns', () => {
     assert.equal(await inW(w2), 2);
   });
   it('an invoice can sell from another warehouse; it cannot oversell it', async () => {
-    assert.equal((await inv(sales, { warehouseId: w2.id, items: [{ productId: prod.id, quantity: 7 }] })).status, 400);
+    const before = await inW(w2);
+    const over = await inv(sales, { warehouseId: w2.id, items: [{ productId: prod.id, quantity: 7 }] });
+    assert.equal(over.status, 400, JSON.stringify(over.body));
+    assert.equal(await inW(w2), before, 'a refused invoice must leave the warehouse untouched');
+    assert.equal(before, 6, 'warehouse stock before selling');
     const r = await inv(sales, { warehouseId: w2.id, items: [{ productId: prod.id, quantity: 4 }] });
     assert.equal(r.status, 201, JSON.stringify(r.body));
     assert.equal(r.body.data.warehouseId, w2.id);
