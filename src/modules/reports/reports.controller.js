@@ -211,14 +211,14 @@ async function debtsAging(req, res, next) {
 // "open" is the report endpoint itself; pdf and excel are the same data printed. Statement cards need a party id
 // and can also be shared as a public link, which the others cannot.
 const CATALOG = [
-  { key: 'inventory-at-cost', title: 'Total inventory at cost', titleAr: 'إجمالي المخزون بسعر التكلفة', path: '/api/reports/inventory-valuation', params: [], formats: ['open', 'pdf', 'excel'], share: false },
-  { key: 'customer-debts', title: 'Customer debts', titleAr: 'مديونيات العملاء', path: '/api/reports/party-balances', params: ['party=customers'], formats: ['open', 'pdf', 'excel'], share: false },
-  { key: 'supplier-debts', title: 'Supplier debts', titleAr: 'مديونيات الموردين', path: '/api/reports/party-balances', params: ['party=suppliers'], formats: ['open', 'pdf', 'excel'], share: false },
-  { key: 'sales-by-period', title: 'Sales by period', titleAr: 'المبيعات حسب الفترة', path: '/api/reports/sales', params: ['from', 'to', 'customerId', 'status'], formats: ['open', 'pdf', 'excel'], share: false },
-  { key: 'customer-statement', title: 'Customer statement', titleAr: 'كشف حساب عميل', path: '/api/customers/:id/statement', params: ['id', 'from', 'to'], formats: ['open', 'pdf', 'excel', 'share'], share: true, shareType: 'CUSTOMER_STATEMENT' },
-  { key: 'supplier-statement', title: 'Supplier statement', titleAr: 'كشف حساب مورد', path: '/api/suppliers/:id/statement', params: ['id', 'from', 'to'], formats: ['open', 'pdf', 'excel', 'share'], share: true, shareType: 'SUPPLIER_STATEMENT' },
-  { key: 'cashbox-movements', title: 'Cashbox movements', titleAr: 'حركة الخزائن', path: '/api/reports/cashbox-movements', params: ['from', 'to', 'cashboxId', 'currency'], formats: ['open', 'pdf', 'excel'], share: false },
-  { key: 'expenses-by-category', title: 'Expenses by category', titleAr: 'المصروفات حسب النوع', path: '/api/reports/expenses', params: ['from', 'to'], formats: ['open', 'pdf', 'excel'], share: false },
+  { key: 'inventory-at-cost', title: 'Total inventory at cost', titleAr: 'إجمالي المخزون بسعر التكلفة', path: '/api/reports/inventory-valuation', params: [], formats: ['open', 'pdf', 'excel'], share: false, exportPath: '/api/reports/inventory-valuation/export' },
+  { key: 'customer-debts', title: 'Customer debts', titleAr: 'مديونيات العملاء', path: '/api/reports/party-balances', params: ['party=customers'], formats: ['open', 'pdf', 'excel'], share: false, exportPath: '/api/reports/party-balances/export' },
+  { key: 'supplier-debts', title: 'Supplier debts', titleAr: 'مديونيات الموردين', path: '/api/reports/party-balances', params: ['party=suppliers'], formats: ['open', 'pdf', 'excel'], share: false, exportPath: '/api/reports/party-balances/export' },
+  { key: 'sales-by-period', title: 'Sales by period', titleAr: 'المبيعات حسب الفترة', path: '/api/reports/sales', params: ['from', 'to', 'customerId', 'status'], formats: ['open', 'pdf', 'excel'], share: false, exportPath: '/api/reports/sales/export' },
+  { key: 'customer-statement', title: 'Customer statement', titleAr: 'كشف حساب عميل', path: '/api/customers/:id/statement', params: ['id', 'from', 'to'], formats: ['open', 'pdf', 'excel', 'share'], share: true, shareType: 'CUSTOMER_STATEMENT', exportPath: '/api/customers/:id/statement/export' },
+  { key: 'supplier-statement', title: 'Supplier statement', titleAr: 'كشف حساب مورد', path: '/api/suppliers/:id/statement', params: ['id', 'from', 'to'], formats: ['open', 'pdf', 'excel', 'share'], share: true, shareType: 'SUPPLIER_STATEMENT', exportPath: '/api/suppliers/:id/statement/export' },
+  { key: 'cashbox-movements', title: 'Cashbox movements', titleAr: 'حركة الخزائن', path: '/api/reports/cashbox-movements', params: ['from', 'to', 'cashboxId', 'currency'], formats: ['open', 'pdf', 'excel'], share: false, exportPath: '/api/reports/cashbox-movements/export' },
+  { key: 'expenses-by-category', title: 'Expenses by category', titleAr: 'المصروفات حسب النوع', path: '/api/reports/expenses', params: ['from', 'to'], formats: ['open', 'pdf', 'excel'], share: false, exportPath: '/api/reports/expenses/export' },
 ];
 
 // GET /api/reports

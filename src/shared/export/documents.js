@@ -364,4 +364,117 @@ const cashboxMovements = reportHandler(() => require('../../modules/treasury/cas
   ],
 }));
 
-module.exports = { customerStatement, supplierStatement, warehouseStock, cashboxMovements, returnInvoice, purchaseReturn, collection, exchange, supplierPayment, container, transfer, auditLog, productList, capture };
+
+// ---- The Reports screen's own exports. Each one prints the report endpoint's answer, so the page and the paper
+// can never disagree: the export calls the same handler the screen calls.
+
+// UNPAID reads as Unpaid on paper; the API's enum stays as it is.
+const titleCase = (s) => String(s || '').toLowerCase().replace(/(^|\s)([a-z])/g, (m, a, b) => a + b.toUpperCase());
+
+const salesReport = reportHandler(() => require('../../modules/reports/reports.controller').sales, (b, L, lang, req) => ({
+  fileName: 'SalesReport', title: L('salesReport'), number: '',
+  meta: [...period(req, L), [L('date'), day(new Date())]],
+  tables: [{
+    columns: [
+      { key: 'date', label: L('date'), weight: 2 }, { key: 'num', label: L('number'), weight: 2 },
+      { key: 'customer', label: L('customer'), weight: 4 }, { key: 'status', label: L('status'), weight: 2 },
+      { key: 'total', label: L('total'), weight: 2, align: 'end', kind: 'money' },
+      { key: 'collected', label: L('collected'), weight: 2, align: 'end', kind: 'money' },
+      { key: 'open', label: L('open'), weight: 2, align: 'end', kind: 'money' },
+    ],
+    rows: (b.data || []).map((i) => ({
+      date: day(i.date), num: i.number, customer: i.customer || '', status: titleCase(i.status),
+      total: i.total, collected: i.collected, open: i.open,
+    })),
+  }],
+  totals: [
+    { label: L('total'), ...b.summary.total }, { label: L('collected'), ...b.summary.collected }, { label: L('open'), ...b.summary.open },
+  ],
+}));
+
+const expensesReport = reportHandler(() => require('../../modules/reports/reports.controller').expenses, (b, L, lang, req) => ({
+  fileName: 'ExpensesReport', title: L('expensesReport'), number: '',
+  meta: [...period(req, L), [L('date'), day(new Date())]],
+  tables: [{
+    columns: [
+      { key: 'date', label: L('date'), weight: 2 }, { key: 'num', label: L('number'), weight: 2 },
+      { key: 'category', label: L('category'), weight: 3 }, { key: 'cashbox', label: L('cashbox'), weight: 3 },
+      { key: 'status', label: L('status'), weight: 2 }, { key: 'amount', label: L('amount'), weight: 2, align: 'end', kind: 'money' },
+    ],
+    rows: (b.data || []).map((e) => ({
+      date: e.date, num: e.number, category: e.category || '', cashbox: e.cashbox || '', status: e.status || '',
+      amount: money(e.amount, e.currency),
+    })),
+  }],
+  totals: [
+    { label: L('total'), ...(b.summary && b.summary.total ? b.summary.total : { usd: 0, kz: 0 }) },
+  ],
+}));
+
+const partyBalancesReport = reportHandler(() => require('../../modules/reports/reports.controller').partyBalances, (b, L) => ({
+  fileName: 'PartyBalances', title: L('partyBalancesReport'), number: '',
+  meta: [[L('date'), day(new Date())]],
+  tables: [
+    {
+      heading: L('customers'),
+      columns: [
+        { key: 'name', label: L('customer'), weight: 5 }, { key: 'phone', label: L('phone'), weight: 3 },
+        { key: 'balance', label: L('balance'), weight: 2, align: 'end', kind: 'money' },
+        { key: 'credit', label: L('credit'), weight: 2, align: 'end', kind: 'money' },
+        { key: 'last', label: L('date'), weight: 2 },
+      ],
+      rows: (b.customers || []).map((c) => ({ name: c.name, phone: c.phone || '', balance: c.balance, credit: c.credit, last: c.lastPayment || '' })),
+    },
+    {
+      heading: L('suppliers'),
+      columns: [
+        { key: 'name', label: L('supplier'), weight: 5 }, { key: 'type', label: L('type'), weight: 2 },
+        { key: 'balance', label: L('balance'), weight: 2, align: 'end', kind: 'money' },
+        { key: 'advance', label: L('credit'), weight: 2, align: 'end', kind: 'money' },
+        { key: 'last', label: L('date'), weight: 2 },
+      ],
+      rows: (b.suppliers || []).map((x) => ({ name: x.name, type: x.type || '', balance: x.balance, advance: x.advance, last: x.lastPayment || '' })),
+    },
+  ],
+  totals: [
+    { label: L('customersOweUs'), ...b.summary.customersOweUs },
+    { label: L('weOweSuppliers'), ...b.summary.weOweSuppliers },
+  ],
+}));
+
+const inventoryValuationReport = reportHandler(() => require('../../modules/reports/reports.controller').inventoryValuation, (b, L) => ({
+  fileName: 'InventoryValuation', title: L('inventoryValuationReport'), number: '',
+  meta: [[L('date'), day(new Date())], [L('productCount'), String(b.data.productsCount || 0)]],
+  tables: [],
+  totals: [
+    { label: `${L('stockValue')} (${L('available')})`, ...b.data.available },
+    { label: `${L('stockValue')} (${L('damaged')})`, ...b.data.damaged },
+    { label: L('stockValue'), bold: true, ...b.data.total },
+  ],
+}));
+
+const cashboxMovementsReport = reportHandler(() => require('../../modules/reports/reports.controller').cashboxMovements, (b, L, lang, req) => ({
+  fileName: 'CashboxMovements', title: L('cashboxReport'), number: '',
+  meta: [...period(req, L), [L('date'), day(new Date())]],
+  tables: [{
+    columns: [
+      { key: 'date', label: L('date'), weight: 2 }, { key: 'box', label: L('cashbox'), weight: 3 },
+      { key: 'ref', label: L('reference'), weight: 2 }, { key: 'desc', label: L('description'), weight: 4 },
+      { key: 'dir', label: L('direction'), weight: 1 }, { key: 'amount', label: L('amount'), weight: 2, align: 'end', kind: 'money' },
+    ],
+    rows: (b.data || []).map((m) => ({
+      date: day(m.date), box: (b.cashboxes || []).find((c) => c.cashboxId === m.cashboxId)?.name || '',
+      ref: m.referenceNumber || '', desc: m.reason || '', dir: m.direction === 'IN' ? L('in') : L('out'),
+      amount: money(m.amount, m.currency),
+    })),
+  }],
+  totals: [
+    { label: `${L('in')} USD`, ...{ usd: b.totals.inUsd, kz: 0 } },
+    { label: `${L('out')} USD`, ...{ usd: b.totals.outUsd, kz: 0 } },
+    { label: `${L('in')} Kz`, ...{ usd: 0, kz: b.totals.inKz } },
+    { label: `${L('out')} Kz`, ...{ usd: 0, kz: b.totals.outKz } },
+  ],
+}));
+
+module.exports = { customerStatement, supplierStatement, warehouseStock, cashboxMovements, returnInvoice, purchaseReturn, collection, exchange, supplierPayment, container, transfer, auditLog, productList, capture,
+  salesReport, expensesReport, partyBalancesReport, inventoryValuationReport, cashboxMovementsReport };
