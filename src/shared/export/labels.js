@@ -12,6 +12,7 @@ const L = {
     debit: 'Debit', credit: 'Credit', direction: 'Direction', in: 'In', out: 'Out', quantity: 'Quantity', cost: 'Cost',
 purchaseReturn: 'Purchase return', sourceDocument: 'Source document', auditLog: 'Audit log', party: 'Party', user: 'User',
     productList: 'Products list', barcode: 'Barcode', price: 'Price', stock: 'Stock', stockValue: 'Stock value', all: 'All', active: 'Active', inactive: 'Inactive', productCount: 'Products', lowStockOnly: 'Low stock', yes: 'Yes',
+amountInWords: 'Amount in words', signature: 'Signature',
 invoices: 'Invoices', reason: 'Reason', refunded: 'Refunded', credited: 'Credited to customer', containerNumber: 'Container no.', departure: 'Departure', arrival: 'Arrival', received: 'Received', receipts: 'Receipts', goods: 'Goods', available: 'Available', damaged: 'Damaged', value: 'Value',
   },
   ar: {
@@ -26,6 +27,7 @@ invoices: 'Invoices', reason: 'Reason', refunded: 'Refunded', credited: 'Credite
     debit: 'مدين', credit: 'دائن', direction: 'الاتجاه', in: 'وارد', out: 'صادر', quantity: 'الكمية', cost: 'التكلفة',
     purchaseReturn: 'مرتجع مشتريات', sourceDocument: 'المستند المصدر', auditLog: 'سجل التدقيق', party: 'الطرف', user: 'المستخدم',
     productList: 'قائمة المنتجات', barcode: 'الباركود', price: 'السعر', stock: 'المخزون', stockValue: 'قيمة المخزون', all: 'الكل', active: 'مفعّل', inactive: 'موقوف', productCount: 'عدد المنتجات', lowStockOnly: 'تحت الحد', yes: 'نعم',
+amountInWords: 'المبلغ كتابةً', signature: 'التوقيع',
 invoices: 'الفواتير', reason: 'السبب', refunded: 'المسترد', credited: 'رصيد للعميل', containerNumber: 'رقم الحاوية', departure: 'المغادرة', arrival: 'الوصول', received: 'المستلم', receipts: 'الاستلامات', goods: 'البضاعة', available: 'المتاح', damaged: 'التالف', value: 'القيمة',
   },
 };

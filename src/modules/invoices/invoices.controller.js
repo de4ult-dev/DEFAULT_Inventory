@@ -12,6 +12,8 @@ const Customer = require('../customers/customer');
 const Product = require('../inventory/product');
 const { canOverridePrice } = require('../../shared/utils/pricePermission');
 const { makeDraftHandlers, baseDto, httpErr } = require('../../shared/utils/drafts');
+const User = require('../users/user');
+const { amountInWords } = require('../../shared/export/words');
 
 const { sendExport } = require('../../shared/export');
 
@@ -162,10 +164,11 @@ async function exportOne(req, res, next) {
     if (!validId(req.params.id)) return fail(res, 400, 'Invalid invoice id.');
     const inv = await Invoice.findById(req.params.id).lean();
     if (!inv) return fail(res, 404, 'Invoice not found.');
-    const [items, pays, wh] = await Promise.all([
+    const [items, pays, wh, maker] = await Promise.all([
       InvoiceItem.find({ invoiceId: inv._id }).lean(),
       Payment.find({ invoiceId: inv._id }).sort({ date: 1 }).lean(),
       inv.warehouseId ? Warehouse.findById(inv.warehouseId).select('name').lean() : null,
+      inv.createdBy ? User.findById(inv.createdBy).select('fullName').lean() : null,
     ]);
     const ret = await returnedMap([inv._id]);
     const d = toDto(inv, ret[String(inv._id)]);
@@ -216,6 +219,12 @@ async function exportOne(req, res, next) {
         ...((d.amountReceived.usd || d.amountReceived.kz) ? [{ label: L('received'), ...d.amountReceived }] : []),
         ...((d.change.usd || d.change.kz) ? [{ label: L('change'), ...d.change }] : []),
       ],
+      // One line per currency: the two are never added together and never converted.
+      words: [
+        ...(d.total.usd ? [amountInWords(d.total.usd, 'USD', lang)] : []),
+        ...(d.total.kz ? [amountInWords(d.total.kz, 'Kz', lang)] : []),
+      ],
+      signature: maker ? maker.fullName : '',
       notes: d.notes,
     }));
   } catch (e) { return next(e); }

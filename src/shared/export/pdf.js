@@ -179,6 +179,32 @@ function renderPdf(spec, lang = 'en') {
     meta();
     for (const tb of spec.tables || []) table(tb);
     totals();
+    // The amount in words, one line per currency, and the name of the person who made the document.
+    if ((spec.words || []).length) {
+      ensure(lineH(9) * (spec.words.length + 1));
+      text(t(lang, 'amountInWords'), L, y, W, { size: 9, bold: true, color: MUTED });
+      y += lineH(9);
+      for (const one of spec.words) {
+        for (const ln of wrap(doc, one, W, 9, false, rtl)) {
+          ensure(lineH(9));
+          text(ln, L, y, W, { size: 9, color: INK });
+          y += lineH(9);
+        }
+      }
+      y += 6;
+    }
+    if (spec.signature) {
+      ensure(lineH(10) * 4);
+      y += 16;
+      doc.moveTo(rtl ? L + W * 0.45 : L + W * 0.55, y).lineTo(L + W, y).lineWidth(0.6).strokeColor(LINE).stroke();
+      y += 5;
+      // Label and name on their own lines: one mixed string reverses itself in Arabic.
+      const sigAlign = rtl ? start : endAlign; // the side the rule ends on, in either direction
+      text(t(lang, 'signature'), L, y, W, { size: 9, color: MUTED, align: sigAlign });
+      y += lineH(9);
+      text(spec.signature, L, y, W, { size: 10, color: INK, align: sigAlign });
+      y += lineH(10) + 8;
+    }
     para(t(lang, 'notes'), spec.notes);
     para('', spec.footer);
 
