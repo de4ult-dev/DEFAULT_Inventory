@@ -10,6 +10,8 @@ before(async () => {
   viewer = (await makeUser('VIEWER')).token;
   sales = (await makeUser('SALES')).token;
   wh = (await makeUser('WAREHOUSE')).token;
+  // AI access is off by default; these tests are about what the assistant answers, so switch it on.
+  await require('../../src/modules/users/user').updateMany({}, { $set: { aiAccess: 'READ' } });
   lowP = await seed.product(admin, { name: 'Monitor', sku: 'MON-1', openingStock: 2, prices: { cash: 100, credit: 120, wholesale: 90 } });
   await seed.product(admin, { name: 'Cable', sku: 'CAB-1', openingStock: 50 });
   cust = await seed.customer(admin, { name: 'Joao Silva' });

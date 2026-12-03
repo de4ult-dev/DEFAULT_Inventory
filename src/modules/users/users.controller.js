@@ -25,6 +25,7 @@ function toDto(u) {
     effectivePermissions: perms.effectivePermissions(u),
     isActive: !!u.isActive,
     blockedWarehouseIds: (u.blockedWarehouseIds || []).map(String),
+    aiAccess: u.aiAccess || 'NONE',
     lastLoginAt: u.lastLoginAt || null,
     status: !u.isActive ? 'SUSPENDED' : u.lockedAt ? 'LOCKED' : 'ACTIVE',
     failedLoginAttempts: u.failedLoginAttempts || 0,
@@ -34,7 +35,7 @@ function toDto(u) {
   };
 }
 // What gets written to the audit log: never a password or hash.
-const snap = (u) => ({ fullName: u.fullName, email: u.email, username: u.username, role: u.role, permissions: u.permissions || [], modulePermissions: u.modulePermissions || {}, isActive: !!u.isActive, blockedWarehouseIds: (u.blockedWarehouseIds || []).map(String) });
+const snap = (u) => ({ fullName: u.fullName, email: u.email, username: u.username, role: u.role, permissions: u.permissions || [], modulePermissions: u.modulePermissions || {}, isActive: !!u.isActive, blockedWarehouseIds: (u.blockedWarehouseIds || []).map(String), aiAccess: u.aiAccess || 'NONE' });
 
 // Temporary password: 12 characters, no look-alike characters (0/O, 1/l/I). Shown once to the admin.
 const TEMP_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
@@ -186,6 +187,13 @@ async function update(req, res, next) {
       if (!ids || ids.some((x) => !validId(x))) return fail(res, 400, 'blockedWarehouseIds must be a list of warehouse ids.');
       if ((await Warehouse.countDocuments({ _id: { $in: ids } })) !== ids.length) return fail(res, 400, 'Unknown warehouse in blockedWarehouseIds.');
       u.blockedWarehouseIds = ids;
+    }
+    if (b.aiAccess !== undefined) {
+      // Only a SUPER_ADMIN reaches this route; checked again here so it stays true if the route changes.
+      if (req.user.role !== 'SUPER_ADMIN') return fail(res, 403, 'Only a super admin can set AI access.');
+      const a = String(b.aiAccess).toUpperCase();
+      if (!['NONE', 'READ', 'ACTIONS'].includes(a)) return fail(res, 400, 'aiAccess must be NONE, READ or ACTIONS.');
+      u.aiAccess = a;
     }
     let loseAdmin = false;
     if (b.role !== undefined) {

@@ -45,6 +45,9 @@ const userSchema = new mongoose.Schema(
         modulePermissions: { type: mongoose.Schema.Types.Mixed, default: {} },
         // Warehouses this user may not use or see (API answers 403, lists hide them). Empty = no restriction.
         blockedWarehouseIds: { type: [mongoose.Schema.Types.ObjectId], default: [] },
+        // What the AI assistant may do for this user, acting as the user and never above them.
+        // NONE = no AI at all (default), READ = answers from data the user may see, ACTIONS = may also propose changes (each needs the user's confirmation). Set by SUPER_ADMIN only.
+        aiAccess: { type: String, enum: ['NONE', 'READ', 'ACTIONS'], default: 'NONE' },
         isActive: {
             type: Boolean,
             default: true,
