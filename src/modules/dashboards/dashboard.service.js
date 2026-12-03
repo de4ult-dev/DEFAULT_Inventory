@@ -3,6 +3,7 @@ const Customer = require('../customers/customer');
 const Supplier = require('../suppliers/supplier');
 const Invoice = require('../invoices/invoice');
 const Expense = require('../expenses/expense');
+const Collection = require('../collections/collection');
 const { getInventoryValuation } = require('../inventory/inventory.service');
 const { toDecimal } = require('../../shared/utils/money');
 
@@ -27,7 +28,7 @@ async function getDashboardSummary({ from = null, to = null } = {}) {
         if (to) dateFilter.date.$lte = new Date(to);
     }
 
-    const [cashboxes, customers, suppliers, invoices, expenses, inventoryValuation] =
+    const [cashboxes, customers, suppliers, invoices, expenses, inventoryValuation, collections] =
         await Promise.all([
             Cashbox.find({ isActive: { $ne: false } }).lean(),
             Customer.find({ isActive: { $ne: false } }).lean(),
@@ -35,6 +36,7 @@ async function getDashboardSummary({ from = null, to = null } = {}) {
             Invoice.find({ status: { $ne: 'CANCELLED' }, ...dateFilter }).lean(),
             Expense.find({ status: 'POSTED', ...dateFilter }).lean(),
             getInventoryValuation({ includeInactive: false }),
+            Collection.find({ status: { $ne: 'CANCELLED' }, ...dateFilter }).lean(),
         ]);
 
     const cashBalances = sumCurrencies(
@@ -73,6 +75,19 @@ async function getDashboardSummary({ from = null, to = null } = {}) {
         (inv) => inv.remainingAmount?.kz
     );
 
+    // The same two totals the collections report shows: what reached the cashboxes, and what came off the debt.
+    const collectionsReceived = sumCurrencies(
+        collections,
+        (c) => (c.cashboxCurrency === 'USD' ? c.cashboxAmount : 0),
+        (c) => (c.cashboxCurrency === 'Kz' ? c.cashboxAmount : 0)
+    );
+
+    const collectionsSettled = sumCurrencies(
+        collections,
+        (c) => (c.debtCurrency === 'USD' ? c.settledAmount : 0),
+        (c) => (c.debtCurrency === 'Kz' ? c.settledAmount : 0)
+    );
+
     const expenseTotals = sumCurrencies(
         expenses,
         (exp) => (exp.currency === 'USD' ? exp.amount : 0),
@@ -93,6 +108,11 @@ async function getDashboardSummary({ from = null, to = null } = {}) {
         expenses: {
             count: expenses.length,
             totals: expenseTotals,
+        },
+        collections: {
+            count: collections.length,
+            received: collectionsReceived,
+            debtSettled: collectionsSettled,
         },
         inventoryValuation,
     };

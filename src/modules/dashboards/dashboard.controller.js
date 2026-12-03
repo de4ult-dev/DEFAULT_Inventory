@@ -3,6 +3,7 @@ const Product = require('../inventory/product');
 const Invoice = require('../invoices/invoice');
 const InvoiceItem = require('../invoices/invoiceItems');
 const { getDashboardSummary } = require('./dashboard.service');
+const Container = require('../container/containers');
 
 const { loadLowStock } = require('../settings/settings.service');
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -59,13 +60,15 @@ async function overview(req, res, next) {
     const { from, to, prevFrom, unit, buckets } = buildPeriod(period);
 
     const live = { status: { $ne: 'CANCELLED' } };
-    const [periodInv, prevInv, pendingInv, customersActive, products, recent] = await Promise.all([
+    const [periodInv, prevInv, pendingInv, customersActive, products, recent, containersAwaiting] = await Promise.all([
       Invoice.find({ ...live, date: { $gte: from, $lte: to } }).select('totals date').lean(),
       Invoice.find({ ...live, date: { $gte: prevFrom, $lt: from } }).select('totals').lean(),
       Invoice.find({ status: { $in: ['UNPAID', 'PARTIAL'] } }).select('remainingAmount').lean(),
       Customer.find({ isActive: { $ne: false } }).select('createdAt').lean(),
       Product.find({ isActive: { $ne: false } }).select('stock').lean(),
       Invoice.find({ status: { $ne: 'CANCELLED' } }).sort({ date: -1, createdAt: -1 }).limit(5).lean(),
+      // the design's "containers awaiting receipt": on the water, at the port, or cleared but not yet received
+      Container.countDocuments({ status: { $in: ['IN_TRANSIT', 'AT_PORT', 'CLEARED'] } }),
     ]);
 
     // stat cards
@@ -140,6 +143,11 @@ async function overview(req, res, next) {
           },
           productsInStock: { units: r2(units), products: products.length, lowStock },
           pendingInvoices: { count: pendingInv.length, amountUsd: r2(pend.usd), amountKz: r2(pend.kz) },
+        },
+        // the "needs attention" panel of the dashboard frame, counted here so the page needs one call
+        needsAttention: {
+          containersAwaitingReceipt: containersAwaiting,
+          itemsBelowMinimumStock: lowStock,
         },
         chart,
         topProducts,
