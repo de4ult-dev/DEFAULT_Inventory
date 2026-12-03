@@ -183,10 +183,12 @@ async function receiveContainer({
     items = null,
     additionalCosts = {},
     notes = '',
+    warehouseId = null,
     performedBy = null,
     date = new Date(),
 }) {
     return runInTransaction(async (session) => {
+        const intoWh = await resolveWarehouse(warehouseId, session);
         const po = await PurchaseOrder.findById(purchaseOrderId).session(session);
         if (!po || po.type !== 'CONTAINER_ORDER') {
             const err = new Error('Container order (PO) not found.');
@@ -440,6 +442,7 @@ async function receiveContainer({
                         referenceType: 'CONTAINER',
                         referenceNumber: receiptNumber,
                         reason: notes || `Container receipt ${receiptNumber} (PO ${po.number}) [AVAILABLE]`,
+                        warehouseId: intoWh.id,
                         performedBy,
                         date,
                     },
@@ -458,6 +461,7 @@ async function receiveContainer({
                         referenceType: 'CONTAINER',
                         referenceNumber: receiptNumber,
                         reason: notes || `Container receipt ${receiptNumber} (PO ${po.number}) [DAMAGED]`,
+                        warehouseId: intoWh.id,
                         performedBy,
                         date,
                     },
@@ -495,6 +499,7 @@ async function receiveContainer({
                     supplierId: po.supplierId,
                     supplierNameSnapshot: po.supplierNameSnapshot,
                     currency: 'USD',
+                    warehouseId: intoWh.id,
                     status: 'RECEIVED',
                     items: finalItems,
                     goodsAmount,

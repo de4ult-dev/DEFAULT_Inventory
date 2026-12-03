@@ -5,6 +5,7 @@ const { createContainerOrder, receiveContainer } = require('../purchasing/purcha
 const { runInTransaction } = require('../../shared/utils/transaction');
 const { subMoney } = require('../../shared/utils/money');
 const { logAudit } = require('../../shared/services/audit.service');
+const { assertWarehouseAccessOrDefault } = require('../warehouses/warehouses.core');
 
 const fail = (res, code, message) => res.status(code).json({ success: false, message });
 const validId = (id) => mongoose.Types.ObjectId.isValid(id);
@@ -151,12 +152,15 @@ async function setShipmentStatus(req, res, next) {
 
 // POST /api/containers/:id/receive
 // body (كله اختياري): { items:[{productId, quantity, damagedQuantity, unitCost}],
-//   additionalCosts:{customs, transport, other, currency, cashboxId, exchangeRate}, notes }
+//   additionalCosts:{customs, transport, other, currency, cashboxId, exchangeRate}, notes,
+//   warehouseId (اختياري: بدونه المستودع الرئيسي) }
 async function receive(req, res, next) {
   try {
     if (!validId(req.params.id)) return fail(res, 400, 'Invalid container id.');
     const b = req.body || {};
+    await assertWarehouseAccessOrDefault(req.user, b.warehouseId || null);
     const { receipt, order } = await receiveContainer({
+      warehouseId: b.warehouseId || null,
       purchaseOrderId: req.params.id,
       items: b.items || null,
       additionalCosts: b.additionalCosts || {},
