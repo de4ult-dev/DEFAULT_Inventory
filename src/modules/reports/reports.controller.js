@@ -9,6 +9,8 @@ const { toDto: invoiceDto, returnedMap } = require('../invoices/invoices.control
 const { toDto: expenseDto } = require('../expenses/expenses.controller');
 const { toDto: collectionDto } = require('../collections/collections.controller');
 const { getExpensesReport, getCollectionsReport } = require('./reports.service');
+const CashMove = require('../treasury/cashMove');
+const Cashbox = require('../treasury/cashbox');
 const { getInventoryValuation } = require('../inventory/inventory.service');
 const { toDecimal } = require('../../shared/utils/money');
 
@@ -205,4 +207,70 @@ async function debtsAging(req, res, next) {
   } catch (e) { next(e); }
 }
 
-module.exports = { sales, expenses, collections, partyBalances, debtsAging, inventoryValuation };
+// GET /api/reports  (the eight cards of the Reports screen, each with what it can do)
+// "open" is the report endpoint itself; pdf and excel are the same data printed. Statement cards need a party id
+// and can also be shared as a public link, which the others cannot.
+const CATALOG = [
+  { key: 'inventory-at-cost', title: 'Total inventory at cost', titleAr: 'إجمالي المخزون بسعر التكلفة', path: '/api/reports/inventory-valuation', params: [], formats: ['open', 'pdf', 'excel'], share: false },
+  { key: 'customer-debts', title: 'Customer debts', titleAr: 'مديونيات العملاء', path: '/api/reports/party-balances', params: ['party=customers'], formats: ['open', 'pdf', 'excel'], share: false },
+  { key: 'supplier-debts', title: 'Supplier debts', titleAr: 'مديونيات الموردين', path: '/api/reports/party-balances', params: ['party=suppliers'], formats: ['open', 'pdf', 'excel'], share: false },
+  { key: 'sales-by-period', title: 'Sales by period', titleAr: 'المبيعات حسب الفترة', path: '/api/reports/sales', params: ['from', 'to', 'customerId', 'status'], formats: ['open', 'pdf', 'excel'], share: false },
+  { key: 'customer-statement', title: 'Customer statement', titleAr: 'كشف حساب عميل', path: '/api/customers/:id/statement', params: ['id', 'from', 'to'], formats: ['open', 'pdf', 'excel', 'share'], share: true, shareType: 'CUSTOMER_STATEMENT' },
+  { key: 'supplier-statement', title: 'Supplier statement', titleAr: 'كشف حساب مورد', path: '/api/suppliers/:id/statement', params: ['id', 'from', 'to'], formats: ['open', 'pdf', 'excel', 'share'], share: true, shareType: 'SUPPLIER_STATEMENT' },
+  { key: 'cashbox-movements', title: 'Cashbox movements', titleAr: 'حركة الخزائن', path: '/api/reports/cashbox-movements', params: ['from', 'to', 'cashboxId', 'currency'], formats: ['open', 'pdf', 'excel'], share: false },
+  { key: 'expenses-by-category', title: 'Expenses by category', titleAr: 'المصروفات حسب النوع', path: '/api/reports/expenses', params: ['from', 'to'], formats: ['open', 'pdf', 'excel'], share: false },
+];
+
+// GET /api/reports
+async function catalog(req, res) {
+  res.json({ success: true, total: CATALOG.length, data: CATALOG });
+}
+
+// GET /api/reports/cashbox-movements?from=&to=&cashboxId=&currency=
+// Every movement of every cashbox in the period, grouped per cashbox, with in/out kept per currency.
+async function cashboxMovements(req, res, next) {
+  try {
+    const r = parseRange(req.query);
+    if (r.error) return fail(res, 400, r.error);
+    const { cashboxId, currency } = req.query;
+    if (cashboxId && !validId(cashboxId)) return fail(res, 400, 'Invalid cashboxId.');
+    const q = {};
+    if (r.from || r.to) q.date = {};
+    if (r.from) q.date.$gte = r.from;
+    if (r.to) q.date.$lte = r.to;
+    if (cashboxId) q.cashboxId = cashboxId;
+    if (currency) q.currency = currency;
+    const moves = await CashMove.find(q).sort({ date: 1 }).lean();
+    const boxes = await Cashbox.find({}).select('name currency').lean();
+    const byBox = {};
+    for (const b of boxes) byBox[String(b._id)] = { cashboxId: String(b._id), name: b.name, currency: b.currency, inUsd: 0, outUsd: 0, inKz: 0, outKz: 0, count: 0 };
+    const rows = [];
+    for (const m of moves) {
+      const key = String(m.cashboxId);
+      const g = byBox[key] || (byBox[key] = { cashboxId: key, name: '', currency: m.currency, inUsd: 0, outUsd: 0, inKz: 0, outKz: 0, count: 0 });
+      g.count += 1;
+      if (m.direction === 'IN') { if (m.currency === 'Kz') g.inKz += m.amount; else g.inUsd += m.amount; }
+      else if (m.currency === 'Kz') g.outKz += m.amount; else g.outUsd += m.amount;
+      rows.push({
+        id: String(m._id), date: m.date, cashboxId: key, direction: m.direction, amount: m.amount,
+        currency: m.currency, category: m.category || '', reason: m.description || '', referenceNumber: m.referenceNumber || '',
+      });
+    }
+    const groups = Object.values(byBox).filter((g) => g.count > 0).map((g) => ({
+      cashboxId: g.cashboxId, name: g.name, currency: g.currency, movements: g.count,
+      inUsd: n2(g.inUsd), outUsd: n2(g.outUsd), inKz: n2(g.inKz), outKz: n2(g.outKz),
+    }));
+    // Totals stay apart per currency: they are never added across USD and Kz.
+    const totals = groups.reduce((a, g) => ({
+      inUsd: a.inUsd + g.inUsd, outUsd: a.outUsd + g.outUsd, inKz: a.inKz + g.inKz, outKz: a.outKz + g.outKz,
+    }), { inUsd: 0, outUsd: 0, inKz: 0, outKz: 0 });
+    res.json({
+      success: true, total: rows.length,
+      from: r.from ? day(r.from) : null, to: r.to ? day(r.to) : null,
+      totals: { inUsd: n2(totals.inUsd), outUsd: n2(totals.outUsd), inKz: n2(totals.inKz), outKz: n2(totals.outKz) },
+      cashboxes: groups, data: rows,
+    });
+  } catch (e) { next(e); }
+}
+
+module.exports = { sales, expenses, collections, partyBalances, debtsAging, inventoryValuation, catalog, cashboxMovements, CATALOG };

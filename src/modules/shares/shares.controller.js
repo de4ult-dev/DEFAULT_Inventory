@@ -20,6 +20,8 @@ const TYPES = {
   CONTAINER: { read: () => require('../containers/containers.controller').getOne, print: () => documents.container },
   TRANSFER: { read: () => require('../transfers/transfers.controller').getOne, print: () => documents.transfer },
   EXCHANGE: { read: () => require('../exchanges/exchanges.controller').getOne, print: () => documents.exchange },
+  CUSTOMER_STATEMENT: { read: () => require('../customers/customers.controller').statement, print: () => documents.customerStatement },
+  SUPPLIER_STATEMENT: { read: () => require('../suppliers/suppliers.controller').statement, print: () => documents.supplierStatement },
 };
 
 const baseUrl = (req) => (process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
@@ -58,7 +60,9 @@ async function create(req, res, next) {
     if (got.status !== 200 || !got.body || !got.body.data) return res.status(got.status).json(got.body);
     const lang = ['ar', 'en'].includes(String(b.lang || '').toLowerCase()) ? String(b.lang).toLowerCase() : 'en';
     const d = got.body.data;
-    const { link, url } = await mintShareUrl({ req, type, id: b.id, number: d.number || d.ref || '', lang, user: req.user });
+    const party = d.customer || d.supplier || {};
+    const number = d.number || d.ref || party.code || party.name || '';
+    const { link, url } = await mintShareUrl({ req, type, id: b.id, number, lang, user: req.user });
     const text = `${link.docNumber}\n${url}`;
     res.status(201).json({
       success: true,
