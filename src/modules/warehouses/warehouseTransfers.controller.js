@@ -8,6 +8,21 @@ const fail = (res, code, message) => res.status(code).json({ success: false, mes
 const validId = (id) => mongoose.Types.ObjectId.isValid(id);
 const fix = (e, res, next) => (e && e.statusCode ? fail(res, e.statusCode, e.message) : next(e));
 
+// Differences still missing (not found) priced at the line cost, kept apart per currency.
+function lossValueOf(o) {
+  const out = { usd: 0, kz: 0 };
+  for (const d of o.differences || []) {
+    if (d.status === 'FOUND') continue;
+    const line = (o.items || []).find((i) => String(i.productId) === String(d.productId) && i.stockBucket === d.stockBucket);
+    if (!line) continue;
+    const value = Number(d.quantity) * Number(line.unitCost || 0);
+    if (line.currency === 'Kz') out.kz += value; else out.usd += value;
+  }
+  out.usd = Math.round(out.usd * 100) / 100;
+  out.kz = Math.round(out.kz * 100) / 100;
+  return out;
+}
+
 function toDto(t) {
   const o = t.toObject ? t.toObject() : t;
   return {
@@ -19,9 +34,12 @@ function toDto(t) {
     })),
     differences: (o.differences || []).map((d) => ({
       productId: d.productId, stockBucket: d.stockBucket, quantity: d.quantity, status: d.status,
-      resolvedBy: d.resolvedBy, resolvedAt: d.resolvedAt, resolutionNotes: d.resolutionNotes,
+      resolvedBy: d.resolvedBy, resolvedAt: d.resolvedAt, resolutionNotes: d.resolutionNotes, reason: d.reason || '',
     })),
     hasOpenDifferences: (o.differences || []).some((d) => d.status === 'UNDER_REVIEW'),
+    // What the shortfall is worth at cost, per currency, never added together.
+    lossValue: lossValueOf(o),
+    driver: o.driver || '',
     notes: o.notes, receiveNotes: o.receiveNotes, cancelReason: o.cancelReason,
     receivedAt: o.receivedAt, cancelledAt: o.cancelledAt, createdBy: o.createdBy, createdAt: o.createdAt,
   };
@@ -63,7 +81,7 @@ async function create(req, res, next) {
     await assertWarehouseAccessOrDefault(req.user, b.toWarehouseId);
     const { transfer } = await svc.createTransfer({
       fromWarehouseId: b.fromWarehouseId, toWarehouseId: b.toWarehouseId, items: b.items, notes: String(b.notes || ''),
-      performedBy: req.user._id,
+      driver: String(b.driver || ''), performedBy: req.user._id,
     });
     await notifyRoles({
       roles: ['WAREHOUSE', 'MANAGER', 'SUPER_ADMIN'], type: 'TRANSFER_INCOMING', title: `Transfer ${transfer.number} is on its way`,

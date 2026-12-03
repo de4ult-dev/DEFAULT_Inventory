@@ -11,7 +11,7 @@ const { logAudit } = require('../../shared/services/audit.service');
 const BUCKETS = ['AVAILABLE', 'DAMAGED'];
 const q6 = (v) => toDecimal(v).toDecimalPlaces(6).toNumber();
 
-async function createTransfer({ fromWarehouseId, toWarehouseId, items, notes = '', performedBy = null, date = new Date() }) {
+async function createTransfer({ fromWarehouseId, toWarehouseId, items, notes = '', driver = '', performedBy = null, date = new Date() }) {
   if (!Array.isArray(items) || items.length === 0) throw httpErr(400, 'A transfer needs at least one item.');
   await ensureDefault();
   return runInTransaction(async (session) => {
@@ -50,7 +50,7 @@ async function createTransfer({ fromWarehouseId, toWarehouseId, items, notes = '
       });
     }
     const [doc] = await WarehouseTransfer.create([{
-      number, status: 'IN_TRANSIT', fromWarehouseId: fromId, toWarehouseId: toId, items: docItems, notes, date, createdBy: performedBy,
+      number, status: 'IN_TRANSIT', fromWarehouseId: fromId, toWarehouseId: toId, items: docItems, notes, driver: String(driver || '').trim(), date, createdBy: performedBy,
     }], { session });
     await logAudit({
       entityType: 'WarehouseTransfer', entityId: doc._id, entityNumber: number, action: 'CREATE',
@@ -77,7 +77,7 @@ async function receiveTransfer({ transferId, items = null, notes = '', performed
       const b = String(r.stockBucket || 'AVAILABLE').toUpperCase();
       const rq = toDecimal(r.receivedQuantity);
       if (rq.isNaN() || rq.lt(0)) throw httpErr(400, 'receivedQuantity cannot be negative.');
-      given[`${r.productId}:${b}`] = rq;
+      given[`${r.productId}:${b}`] = { quantity: rq, reason: String(r.reason || '').trim() };
     }
     for (const k of Object.keys(given)) {
       if (!doc.items.some((i) => `${i.productId}:${i.stockBucket}` === k)) throw httpErr(400, 'A received line does not match any line of the transfer.');
@@ -86,7 +86,7 @@ async function receiveTransfer({ transferId, items = null, notes = '', performed
     const diffs = [];
     for (const it of doc.items) {
       const k = `${it.productId}:${it.stockBucket}`;
-      const rq = given[k] !== undefined ? given[k] : toDecimal(it.quantity);
+      const rq = given[k] !== undefined ? given[k].quantity : toDecimal(it.quantity);
       if (rq.gt(it.quantity)) throw httpErr(400, `Received quantity for ${it.skuSnapshot} (${rq.toString()}) is more than was sent (${it.quantity}).`);
       it.receivedQuantity = q6(rq);
       if (rq.gt(0)) {
@@ -97,7 +97,12 @@ async function receiveTransfer({ transferId, items = null, notes = '', performed
         }, session);
       }
       const miss = toDecimal(it.quantity).minus(rq);
-      if (miss.gt(0)) diffs.push({ productId: it.productId, stockBucket: it.stockBucket, quantity: q6(miss), status: 'UNDER_REVIEW' });
+      if (miss.gt(0)) {
+        diffs.push({
+          productId: it.productId, stockBucket: it.stockBucket, quantity: q6(miss), status: 'UNDER_REVIEW',
+          reason: given[k] !== undefined ? given[k].reason : '',
+        });
+      }
     }
     doc.differences = diffs;
     doc.status = diffs.length ? 'RECEIVED_WITH_DIFFERENCES' : 'RECEIVED';
