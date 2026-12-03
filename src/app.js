@@ -31,6 +31,7 @@ const openingBalancesRoutes = require('./modules/opening-balances/openingBalance
 const stockOpeningsRoutes = require('./modules/stock-openings/stockOpenings.routes');
 const notificationsRoutes = require('./modules/notifications/notifications.routes');
 const sharesRoutes = require('./modules/shares/shares.routes');
+const purchaseReturnsRoutes = require('./modules/purchase-returns/purchaseReturns.routes');
 const warehousesRoutes = require('./modules/warehouses/warehouses.routes');
 const warehouseTransfersRoutes = require('./modules/warehouses/warehouseTransfers.routes');
 
@@ -92,6 +93,7 @@ app.use('/api/opening-balances', openingBalancesRoutes);
 app.use('/api/stock-openings', stockOpeningsRoutes);
 app.use('/api/notifications', notificationsRoutes);
 app.use('/api/shares', sharesRoutes);
+app.use('/api/purchase-returns', purchaseReturnsRoutes);
 app.use('/api/warehouses', warehousesRoutes);
 app.use('/api/warehouse-transfers', warehouseTransfersRoutes);
 app.use('/api/whatsapp', whatsappRoutes);

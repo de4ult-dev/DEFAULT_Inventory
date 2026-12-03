@@ -44,7 +44,7 @@ const stockMoveSchema = new mongoose.Schema(
     warehouseId: { type: mongoose.Schema.Types.ObjectId, ref: 'Warehouse', default: null },
     referenceType: {
       type: String,
-      enum: ['INVOICE', 'RETURN', 'PURCHASE', 'CONTAINER', 'OPENING', 'ADJUSTMENT', 'WAREHOUSE_TRANSFER'],
+      enum: ['INVOICE', 'RETURN', 'PURCHASE', 'PURCHASE_RETURN', 'CONTAINER', 'OPENING', 'ADJUSTMENT', 'WAREHOUSE_TRANSFER'],
       required: true,
     },
     referenceId: {
