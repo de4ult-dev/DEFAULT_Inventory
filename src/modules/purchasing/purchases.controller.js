@@ -7,6 +7,7 @@ const {
   replaceDamagedGoodsFromSupplier,
 } = require('./purchasing.service');
 const { toDecimal } = require('../../shared/utils/money');
+const { assertWarehouseAccessOrDefault } = require('../warehouses/warehouses.core');
 
 const fail = (res, code, message) => res.status(code).json({ success: false, message });
 const validId = (id) => mongoose.Types.ObjectId.isValid(id);
@@ -23,6 +24,7 @@ function toDto(o) {
     type: o.type,
     status: o.status,
     supplierId: String(o.supplierId),
+    warehouseId: o.warehouseId ? String(o.warehouseId) : null,
     supplier: o.supplierNameSnapshot || '',
     currency: o.currency,
     goodsAmount: o.goodsAmount,
@@ -142,8 +144,10 @@ async function createLocal(req, res, next) {
     if (!b.supplierId || !validId(b.supplierId)) return fail(res, 400, 'Valid supplierId is required.');
     if (b.status !== undefined && !['DRAFT', 'RECEIVED'].includes(b.status)) return fail(res, 400, 'status must be DRAFT or RECEIVED.');
     if (Array.isArray(b.items) && b.items.some((i) => !i || !validId(i.productId))) return fail(res, 400, 'Every item needs a valid productId.');
+    await assertWarehouseAccessOrDefault(req.user, b.warehouseId || null);
     const { purchase } = await createLocalPurchase({
       supplierId: b.supplierId,
+      warehouseId: b.warehouseId || null,
       items: (b.items || []).map((i) => ({ productId: i.productId, quantity: i.quantity, unitCost: i.unitCost })),
       status: b.status || 'RECEIVED',
       notes: b.notes || '',
@@ -157,6 +161,8 @@ async function createLocal(req, res, next) {
 async function receiveLocal(req, res, next) {
   try {
     if (!validId(req.params.id)) return fail(res, 400, 'Invalid purchase id.');
+    const draft = await PurchaseOrder.findById(req.params.id).select('warehouseId').lean();
+    if (draft) await assertWarehouseAccessOrDefault(req.user, draft.warehouseId || null);
     const { purchase } = await receiveLocalPurchaseDraft({ purchaseId: req.params.id, performedBy: req.user._id });
     res.json({ success: true, data: toDetail(purchase.toObject()) });
   } catch (e) { next(e); }

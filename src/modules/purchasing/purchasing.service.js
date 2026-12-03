@@ -3,6 +3,7 @@ const Supplier = require('../suppliers/supplier');
 const Product = require('../inventory/product');
 const Cashbox = require('../treasury/cashbox');
 const { receiveStock } = require('../inventory/inventory.service');
+const { resolveWarehouse } = require('../warehouses/warehouses.core');
 const { recordCashMovement } = require('../treasury/treasury.service');
 const { convertWithManualRate } = require('../collections/collections.service');
 const { runInTransaction } = require('../../shared/utils/transaction');
@@ -549,12 +550,15 @@ async function createLocalPurchase({
     items = [],
     status = 'RECEIVED',
     notes = '',
+    warehouseId = null,
     performedBy = null,
     date = new Date(),
 }) {
     const normalizedStatus = status === 'DRAFT' ? 'DRAFT' : 'RECEIVED';
 
     return runInTransaction(async (session) => {
+        // Checked for drafts too, so a bad warehouse is refused now and not when the draft is received.
+        const intoWh = await resolveWarehouse(warehouseId, session);
         const supplier = await Supplier.findById(supplierId).session(session);
         if (!supplier) {
             const err = new Error('Supplier not found.');
@@ -589,6 +593,7 @@ async function createLocalPurchase({
                         referenceType: 'PURCHASE',
                         referenceNumber: number,
                         reason: notes || `Local purchase ${number}`,
+                        warehouseId: intoWh.id,
                         performedBy,
                         date,
                     },
@@ -608,6 +613,7 @@ async function createLocalPurchase({
                     supplierId: supplier._id,
                     supplierNameSnapshot: supplier.name,
                     currency: 'Kz',
+                    warehouseId: intoWh.id,
                     status: normalizedStatus,
                     items: prepared.map(({ product, ...rest }) => rest),
                     goodsAmount,
@@ -856,6 +862,7 @@ async function receiveLocalPurchaseDraft({ purchaseId, performedBy = null, date 
                     referenceType: 'PURCHASE',
                     referenceNumber: lp.number,
                     reason: `Local purchase ${lp.number}`,
+                    warehouseId: lp.warehouseId || null,
                     performedBy,
                     date,
                 },

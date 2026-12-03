@@ -39,6 +39,8 @@ const purchaseOrderSchema = new mongoose.Schema(
             ref: 'PurchaseOrder',
             default: null,
         },
+        // Local purchases: the warehouse the goods go into. null = main warehouse.
+        warehouseId: { type: mongoose.Schema.Types.ObjectId, ref: 'Warehouse', default: null },
         supplierId: {
             type: mongoose.Schema.Types.ObjectId,
             ref: 'Supplier',
