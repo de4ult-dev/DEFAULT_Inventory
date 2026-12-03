@@ -27,6 +27,42 @@ function toDto(c) {
   };
 }
 
+
+// The newest invoice, collection or return date per customer, as a yyyy-mm-dd string.
+async function lastActivityBy(ids) {
+  if (!ids.length) return new Map();
+  const Invoice = require('../invoices/invoice');
+  const Collection = require('../collections/collection');
+  const ReturnInvoice = require('../returns/returnInvoice');
+  const rows = await Promise.all([
+    Invoice.aggregate([{ $match: { customerId: { $in: ids } } }, { $group: { _id: '$customerId', at: { $max: '$date' } } }]),
+    Collection.aggregate([{ $match: { customerId: { $in: ids } } }, { $group: { _id: '$customerId', at: { $max: '$date' } } }]),
+    ReturnInvoice.aggregate([{ $match: { customerId: { $in: ids } } }, { $group: { _id: '$customerId', at: { $max: '$date' } } }]),
+  ]);
+  const out = new Map();
+  for (const list of rows) {
+    for (const r of list) {
+      if (!r.at) continue;
+      const key = String(r._id);
+      const cur = out.get(key);
+      if (!cur || new Date(r.at) > new Date(cur)) out.set(key, new Date(r.at).toISOString().slice(0, 10));
+    }
+  }
+  return out;
+}
+
+// GET /api/customers/summary: the three cards of the Customers screen, each currency apart.
+async function summary(req, res, next) {
+  try {
+    const rows = await Customer.find({ isActive: { $ne: false } }).select('balances').lean();
+    const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+    let usd = 0;
+    let kz = 0;
+    for (const c of rows) { usd += Number(c.balances?.usd) || 0; kz += Number(c.balances?.kz) || 0; }
+    res.json({ success: true, data: { count: rows.length, debtUsd: r2(usd), debtKz: r2(kz) } });
+  } catch (e) { next(e); }
+}
+
 function fail(res, code, message) {
   return res.status(code).json({ success: false, message });
 }
@@ -42,19 +78,22 @@ function validId(id) {
   return mongoose.Types.ObjectId.isValid(id);
 }
 
-// GET /api/customers?search=&status=active|inactive|all
+// GET /api/customers?search=&status=active|inactive|all&type=CASH|CREDIT|WHOLESALE
 async function list(req, res, next) {
   try {
-    const { search = '', status = 'all' } = req.query;
+    const { search = '', status = 'all', type } = req.query;
     const q = {};
     if (status === 'active') q.isActive = true;
     if (status === 'inactive') q.isActive = false;
+    if (['CASH', 'CREDIT', 'WHOLESALE'].includes(String(type || '').toUpperCase())) q.type = String(type).toUpperCase();
     if (search) {
       const rx = new RegExp(String(search).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
       q.$or = [{ name: rx }, { nameAr: rx }, { company: rx }, { phone: rx }, { city: rx }, { email: rx }];
     }
     const rows = await Customer.find(q).sort({ name: 1 }).lean();
-    res.json({ success: true, total: rows.length, data: rows.map(toDto) });
+    // Last activity: the newest dated document of the customer. The frame shows it as a column.
+    const last = await lastActivityBy(rows.map((r) => r._id));
+    res.json({ success: true, total: rows.length, data: rows.map((r) => ({ ...toDto(r), lastActivity: last.get(String(r._id)) || null })) });
   } catch (e) { next(e); }
 }
 
@@ -147,4 +186,4 @@ async function setStatus(req, res, next) {
   } catch (e) { next(e); }
 }
 
-module.exports = { list, getOne, statement, create, update, setStatus };
+module.exports = { list, getOne, summary, statement, create, update, setStatus };

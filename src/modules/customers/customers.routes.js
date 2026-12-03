@@ -8,6 +8,7 @@ const WRITE_ROLES = ['SUPER_ADMIN', 'MANAGER', 'ACCOUNTANT', 'SALES'];
 router.use(authMiddleware);
 
 router.get('/', ctrl.list);
+router.get('/summary', ctrl.summary);
 router.get('/:id', ctrl.getOne);
 router.get('/:id/statement', ctrl.statement);
 router.get('/:id/statement/export', require('../../shared/export/documents').customerStatement);

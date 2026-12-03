@@ -26,6 +26,39 @@ function toDto(s) {
   };
 }
 
+
+// The newest purchase order, payment or return date per supplier, as a yyyy-mm-dd string.
+async function lastActivityBy(ids) {
+  if (!ids.length) return new Map();
+  const rows = await Promise.all([
+    PurchaseOrder.aggregate([{ $match: { supplierId: { $in: ids } } }, { $group: { _id: '$supplierId', at: { $max: '$date' } } }]),
+    SupplierPayment.aggregate([{ $match: { supplierId: { $in: ids } } }, { $group: { _id: '$supplierId', at: { $max: '$date' } } }]),
+    PurchaseReturn.aggregate([{ $match: { supplierId: { $in: ids } } }, { $group: { _id: '$supplierId', at: { $max: '$date' } } }]),
+  ]);
+  const out = new Map();
+  for (const list of rows) {
+    for (const r of list) {
+      if (!r.at) continue;
+      const key = String(r._id);
+      const cur = out.get(key);
+      if (!cur || new Date(r.at) > new Date(cur)) out.set(key, new Date(r.at).toISOString().slice(0, 10));
+    }
+  }
+  return out;
+}
+
+// GET /api/suppliers/summary: the three cards of the Suppliers screen, each currency apart.
+async function summary(req, res, next) {
+  try {
+    const rows = await Supplier.find({ isActive: { $ne: false } }).select('balances').lean();
+    const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+    let usd = 0;
+    let kz = 0;
+    for (const s of rows) { usd += Number(s.balances?.usd) || 0; kz += Number(s.balances?.kz) || 0; }
+    res.json({ success: true, data: { count: rows.length, debtUsd: r2(usd), debtKz: r2(kz) } });
+  } catch (e) { next(e); }
+}
+
 const fail = (res, code, message) => res.status(code).json({ success: false, message });
 const validId = (id) => mongoose.Types.ObjectId.isValid(id);
 const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -43,7 +76,8 @@ async function list(req, res, next) {
       q.$or = [{ name: rx }, { city: rx }, { phone: rx }];
     }
     const rows = await Supplier.find(q).sort({ name: 1 }).lean();
-    res.json({ success: true, total: rows.length, data: rows.map(toDto) });
+    const last = await lastActivityBy(rows.map((r) => r._id));
+    res.json({ success: true, total: rows.length, data: rows.map((r) => ({ ...toDto(r), lastActivity: last.get(String(r._id)) || null })) });
   } catch (e) { next(e); }
 }
 
@@ -203,4 +237,4 @@ async function statement(req, res, next) {
   } catch (e) { next(e); }
 }
 
-module.exports = { list, getOne, create, update, setStatus, statement };
+module.exports = { list, getOne, summary, create, update, setStatus, statement };
