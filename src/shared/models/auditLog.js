@@ -54,6 +54,22 @@ const auditLogSchema = new mongoose.Schema(
       ref: 'User',
       default: null,
     },
+    // Who/what the entry is about and how much money it moved, taken from the document when it is written.
+    // Filled by logAudit; older rows have none and the audit page derives what it can from `after`.
+    party: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    amount: {
+      type: Number,
+      default: null,
+    },
+    currency: {
+      type: String,
+      trim: true,
+      default: null,
+    },
     timestamp: {
       type: Date,
       default: Date.now,
@@ -65,5 +81,6 @@ const auditLogSchema = new mongoose.Schema(
 auditLogSchema.index({ entityType: 1, entityId: 1, timestamp: -1 });
 auditLogSchema.index({ performedBy: 1, timestamp: -1 });
 auditLogSchema.index({ timestamp: -1 });
+auditLogSchema.index({ party: 1 });
 
 module.exports = mongoose.model('AuditLog', auditLogSchema);

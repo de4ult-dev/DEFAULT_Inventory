@@ -127,6 +127,40 @@ const transfer = make('transfers', () => require('../../modules/transfers/transf
   notes: d.notes,
 }));
 
+// The audit log page's Export button: the same filters as the page, printed.
+const auditLog = async function exportAuditLog(req, res, next) {
+  try {
+    const ctrl = require('../../modules/audit/audit.controller');
+    const query = { ...req.query, page: '1', limit: '1000' };
+    const got = await capture(ctrl.list, { ...req, query });
+    if (got.status !== 200 || !got.body || got.body.success === false) return res.status(got.status).json(got.body);
+    const rows = got.body.data || [];
+    return await sendExport(req, res, (lang, L) => ({
+      fileName: 'AuditLog', title: L('auditLog'), number: '',
+      meta: [[L('from'), (req.query && req.query.from) || ''], [L('to'), (req.query && req.query.to) || ''], [L('date'), day(new Date())]],
+      tables: [{
+        columns: [
+          { key: 'date', label: L('date'), weight: 2 },
+          { key: 'type', label: L('type'), weight: 2 },
+          { key: 'ref', label: L('reference'), weight: 2 },
+          { key: 'party', label: L('party'), weight: 3 },
+          { key: 'amount', label: L('amount'), weight: 2, align: 'end', kind: 'money' },
+          { key: 'user', label: L('user'), weight: 2 },
+        ],
+        rows: rows.map((r) => ({
+          date: r.timestamp ? new Date(r.timestamp).toISOString().slice(0, 16).replace('T', ' ') : '',
+          type: lang === 'ar' ? r.typeAr : r.type,
+          ref: r.reference || '',
+          party: r.party || '',
+          amount: r.currency ? money(r.amount, r.currency) : { usd: 0, kz: 0 },
+          user: r.userName || '',
+        })),
+      }],
+      totals: [],
+    }));
+  } catch (e) { return next(e); }
+};
+
 // ---- reports (same ?from=&to= filters as the statement endpoints)
 const ENTRY = {
   en: { INVOICE: 'Invoice', COLLECTION: 'Collection', RETURN: 'Return', PAYMENT: 'Payment', CONTAINER_ORDER: 'Container order', CONTAINER_RECEIPT: 'Container receipt', LOCAL_PURCHASE: 'Local purchase', PURCHASE_RETURN: 'Purchase return', OPENING_BALANCE: 'Opening balance', EXCHANGE: 'Exchange', ADJUSTMENT: 'Adjustment' },
@@ -204,4 +238,4 @@ const cashboxMovements = reportHandler(() => require('../../modules/treasury/cas
   ],
 }));
 
-module.exports = { customerStatement, supplierStatement, warehouseStock, cashboxMovements, returnInvoice, purchaseReturn, collection, supplierPayment, container, transfer, capture };
+module.exports = { customerStatement, supplierStatement, warehouseStock, cashboxMovements, returnInvoice, purchaseReturn, collection, supplierPayment, container, transfer, auditLog, capture };

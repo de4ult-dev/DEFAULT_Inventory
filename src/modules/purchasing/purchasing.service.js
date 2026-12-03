@@ -153,6 +153,7 @@ async function createContainerOrder({
                 entityId: orderDoc._id,
                 entityNumber: orderDoc.number,
                 action: 'CREATE',
+                party: supplier ? supplier.name : '',
                 reason: notes || `Created container order ${orderDoc.number}`,
                 before: null,
                 after: {
@@ -637,6 +638,7 @@ async function createLocalPurchase({
                 entityId: lpDoc._id,
                 entityNumber: lpDoc.number,
                 action: 'CREATE',
+                party: supplier.name,
                 reason: notes || `Created local purchase ${lpDoc.number} (${normalizedStatus})`,
                 before: null,
                 after: {

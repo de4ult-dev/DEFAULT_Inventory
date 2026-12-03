@@ -201,6 +201,7 @@ async function createExpense({
                 entityId: expenseDoc._id,
                 entityNumber: expenseDoc.number,
                 action: 'CREATE',
+                party: cashbox.name,
                 reason: description || `Created expense ${expenseDoc.number} [${normalizedCategory}]`,
                 before: null,
                 after: {

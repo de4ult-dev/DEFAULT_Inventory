@@ -6,74 +6,197 @@ const validId = (id) => mongoose.Types.ObjectId.isValid(id);
 const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const ACTIONS = AuditLog.schema.path('action').enumValues;
 
-function toDto(a) {
-  const p = a.performedBy;
-  return {
-    id: String(a._id),
-    timestamp: a.timestamp,
-    entityType: a.entityType,
-    entityId: a.entityId ? String(a.entityId) : null,
-    entityNumber: a.entityNumber || '',
-    action: a.action,
-    reason: a.reason || '',
-    before: a.before === undefined ? null : a.before,
-    after: a.after === undefined ? null : a.after,
-    performedById: p && p._id ? String(p._id) : p ? String(p) : null,
-    performedByName: p && p.fullName ? p.fullName : '',
-  };
+// What each entity type is called on the audit page, and on the Arabic print.
+const TYPES = {
+    Invoice: { en: 'Sales invoice', ar: 'فاتورة بيع' },
+    ReturnInvoice: { en: 'Return', ar: 'مرتجع' },
+    Collection: { en: 'Collection', ar: 'تحصيل' },
+    Expense: { en: 'Expense', ar: 'مصروف' },
+    ExpenseCategory: { en: 'Expense category', ar: 'فئة مصروف' },
+    PurchaseOrder: { en: 'Purchase', ar: 'مشتريات' },
+    PurchaseReturn: { en: 'Purchase return', ar: 'مرتجع مشتريات' },
+    SupplierPayment: { en: 'Supplier payment', ar: 'دفعة مورد' },
+    Supplier: { en: 'Supplier', ar: 'مورد' },
+    SupplierReplacement: { en: 'Supplier replacement', ar: 'استبدال من مورد' },
+    Customer: { en: 'Customer', ar: 'عميل' },
+    Product: { en: 'Product', ar: 'منتج' },
+    ProductExchange: { en: 'Product exchange', ar: 'تبادل منتجات' },
+    StockMove: { en: 'Stock movement', ar: 'حركة مخزون' },
+    StockOpening: { en: 'Opening stock', ar: 'مخزون افتتاحي' },
+    Warehouse: { en: 'Warehouse', ar: 'مخزن' },
+    WarehouseTransfer: { en: 'Warehouse transfer', ar: 'تحويل مخزني' },
+    WorkerTransfer: { en: 'Worker transfer', ar: 'تحويل عهدة' },
+    Cashbox: { en: 'Cashbox', ar: 'خزنة' },
+    CashMove: { en: 'Cashbox movement', ar: 'حركة خزنة' },
+    CashboxTransfer: { en: 'Cashbox transfer', ar: 'تحويل بين الخزائن' },
+    OpeningBalance: { en: 'Opening balance', ar: 'رصيد افتتاحي' },
+    Proforma: { en: 'Proforma', ar: 'عرض سعر' },
+    ShareLink: { en: 'Share link', ar: 'رابط مشاركة' },
+    Settings: { en: 'Settings', ar: 'الإعدادات' },
+    User: { en: 'User', ar: 'مستخدم' },
+    AiCall: { en: 'AI call', ar: 'سؤال للذكاء الاصطناعي' },
+};
+const typeLabel = (code) => (TYPES[code] ? TYPES[code].en : String(code || '').replace(/([a-z])([A-Z])/g, '$1 $2'));
+const typeLabelAr = (code) => (TYPES[code] ? TYPES[code].ar : typeLabel(code));
+
+// Period shortcuts for the page's Period drop-down. Anything else uses from/to.
+const PERIODS = { today: 1, '7d': 7, '30d': 30, '90d': 90 };
+
+function resolveEntityType(raw) {
+    const want = String(raw).trim().toLowerCase();
+    return Object.keys(TYPES).find((k) => k.toLowerCase() === want || TYPES[k].en.toLowerCase() === want) || null;
 }
 
-// GET /api/audit-logs?entityType=&entityId=&action=&performedBy=&q=&from=&to=&page=&limit=
-async function list(req, res, next) {
-  try {
-    const { entityType, entityId, action, performedBy, q, from, to } = req.query;
+/** The money of one entry: stored on new rows, read from the snapshot on older ones. */
+function moneyOf(a) {
+    if (a.amount !== null && a.amount !== undefined && a.currency) return { amount: a.amount, currency: a.currency };
+    const src = a.after && typeof a.after === 'object' ? a.after : a.before;
+    if (!src || typeof src !== 'object') return { amount: null, currency: null };
+    for (const k of ['totalAmount', 'amount', 'paidAmount', 'goodsAmount', 'paid', 'totals', 'total']) {
+        const v = src[k];
+        if (typeof v === 'number' && Number.isFinite(v) && v !== 0) {
+            const cur = ['currency', 'paidCurrency'].map((c) => src[c]).find((c) => c === 'USD' || c === 'Kz') || null;
+            return { amount: v, currency: cur };
+        }
+        if (v && typeof v === 'object' && (v.usd !== undefined || v.kz !== undefined)) {
+            const usd = Number(v.usd) || 0;
+            const kz = Number(v.kz) || 0;
+            if (usd !== 0) return { amount: usd, currency: 'USD' };
+            if (kz !== 0) return { amount: kz, currency: 'Kz' };
+            continue;
+        }
+    }
+    return { amount: null, currency: null };
+}
+
+function partyOf(a) {
+    if (a.party) return a.party;
+    const src = a.after && typeof a.after === 'object' ? a.after : a.before;
+    if (!src || typeof src !== 'object') return '';
+    for (const k of ['supplierName', 'supplierNameSnapshot', 'customerName', 'customerNameSnapshot', 'cashboxName', 'warehouseName', 'name', 'fullName']) {
+        const v = src[k];
+        if (typeof v === 'string' && v.trim()) return v.trim();
+    }
+    return '';
+}
+
+function toDto(a) {
+    const p = a.performedBy;
+    const money = moneyOf(a);
+    return {
+        id: String(a._id),
+        timestamp: a.timestamp,
+        typeCode: a.entityType,
+        entityType: a.entityType,
+        type: typeLabel(a.entityType),
+        typeAr: typeLabelAr(a.entityType),
+        action: a.action,
+        reference: a.entityNumber || '',
+        party: partyOf(a),
+        amount: money.amount,
+        currency: money.currency,
+        userName: p && p.fullName ? p.fullName : '',
+        performedByName: p && p.fullName ? p.fullName : '',
+        performedById: p && p._id ? String(p._id) : p ? String(p) : null,
+        reason: a.reason || '',
+        entityId: a.entityId ? String(a.entityId) : null,
+    };
+}
+
+/** Builds the query from the page's filters. Shared by the list and the export. */
+function buildFilter(query) {
     const filter = {};
-    if (entityType) filter.entityType = String(entityType);
-    if (entityId) {
-      if (!validId(entityId)) return fail(res, 400, 'Invalid entityId.');
-      filter.entityId = entityId;
+    if (query.type || query.entityType) {
+        const code = resolveEntityType(query.type || query.entityType);
+        if (!code) return { error: 'Invalid type.' };
+        filter.entityType = code;
     }
-    if (action) {
-      const a = String(action).toUpperCase();
-      if (!ACTIONS.includes(a)) return fail(res, 400, 'Invalid action.');
-      filter.action = a;
+    if (query.entityId) {
+        if (!validId(query.entityId)) return { error: 'Invalid entityId.' };
+        filter.entityId = query.entityId;
     }
-    if (performedBy) {
-      if (!validId(performedBy)) return fail(res, 400, 'Invalid performedBy.');
-      filter.performedBy = performedBy;
+    if (query.action) {
+        const a = String(query.action).toUpperCase();
+        if (!ACTIONS.includes(a)) return { error: 'Invalid action.' };
+        filter.action = a;
     }
-    if (q) filter.entityNumber = new RegExp(esc(String(q).trim()), 'i');
-    if (from || to) {
-      filter.timestamp = {};
-      if (from) {
-        const d = new Date(from);
-        if (isNaN(d)) return fail(res, 400, 'Invalid from date.');
-        filter.timestamp.$gte = d;
-      }
-      if (to) {
-        const d = new Date(to);
-        if (isNaN(d)) return fail(res, 400, 'Invalid to date.');
-        if (/^\d{4}-\d{2}-\d{2}$/.test(String(to))) d.setUTCHours(23, 59, 59, 999);
-        filter.timestamp.$lte = d;
-      }
-      if (filter.timestamp.$gte && filter.timestamp.$lte && filter.timestamp.$gte > filter.timestamp.$lte) return fail(res, 400, 'from must be before to.');
+    const user = query.user || query.performedBy;
+    if (user) {
+        if (!validId(user)) return { error: 'Invalid user.' };
+        filter.performedBy = user;
     }
-    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 200);
-    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
-    const [rows, total] = await Promise.all([
-      AuditLog.find(filter).sort({ timestamp: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).populate('performedBy', 'fullName').lean(),
-      AuditLog.countDocuments(filter),
-    ]);
-    res.json({ success: true, total, page, limit, count: rows.length, data: rows.map(toDto) });
-  } catch (err) { next(err); }
+    if (query.currency) {
+        const c = String(query.currency).trim().toUpperCase();
+        const norm = c === 'USD' ? 'USD' : c === 'KZ' ? 'Kz' : null;
+        if (!norm) return { error: 'Currency must be USD or Kz.' };
+        filter.currency = norm;
+    }
+    if (query.q) {
+        const rx = new RegExp(esc(String(query.q).trim()), 'i');
+        filter.$or = [{ entityNumber: rx }, { party: rx }, { reason: rx }];
+    }
+    const ts = {};
+    if (query.from) {
+        const d = new Date(query.from);
+        if (isNaN(d)) return { error: 'Invalid from date.' };
+        ts.$gte = d;
+    }
+    if (query.to) {
+        const d = new Date(query.to);
+        if (isNaN(d)) return { error: 'Invalid to date.' };
+        if (/^\d{4}-\d{2}-\d{2}$/.test(String(query.to))) d.setUTCHours(23, 59, 59, 999);
+        ts.$lte = d;
+    }
+    if (!query.from && !query.to && query.period && String(query.period).toLowerCase() !== 'all') {
+        const days = PERIODS[String(query.period).toLowerCase()];
+        if (!days) return { error: 'Invalid period.' };
+        ts.$gte = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+    }
+    if (ts.$gte && ts.$lte && ts.$gte > ts.$lte) return { error: 'from must be before to.' };
+    if (Object.keys(ts).length) filter.timestamp = ts;
+    return { filter };
+}
+
+// GET /api/audit-logs?type=&action=&user=&currency=&q=&from=&to=&period=&page=&limit=
+async function list(req, res, next) {
+    try {
+        const built = buildFilter(req.query);
+        if (built.error) return fail(res, 400, built.error);
+        const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 10, 1), 200);
+        const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+        const [rows, total] = await Promise.all([
+            AuditLog.find(built.filter).sort({ timestamp: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).populate('performedBy', 'fullName').lean(),
+            AuditLog.countDocuments(built.filter),
+        ]);
+        res.json({ success: true, total, page, limit, pages: Math.max(1, Math.ceil(total / limit)), count: rows.length, data: rows.map(toDto) });
+    } catch (err) { next(err); }
 }
 
 // GET /api/audit-logs/meta : values for the filter drop-downs
 async function meta(req, res, next) {
-  try {
-    const entityTypes = (await AuditLog.distinct('entityType')).sort();
-    res.json({ success: true, data: { entityTypes, actions: ACTIONS } });
-  } catch (err) { next(err); }
+    try {
+        const [entityTypes, users] = await Promise.all([
+            AuditLog.distinct('entityType'),
+            AuditLog.aggregate([
+                { $match: { performedBy: { $ne: null } } },
+                { $group: { _id: '$performedBy', count: { $sum: 1 } } },
+                { $sort: { count: -1 } },
+                { $limit: 200 },
+                { $lookup: { from: 'users', localField: '_id', foreignField: '_id', as: 'u' } },
+                { $project: { _id: 1, count: 1, name: { $ifNull: [{ $arrayElemAt: ['$u.fullName', 0] }, ''] } } },
+            ]),
+        ]);
+        res.json({
+            success: true,
+            data: {
+                entityTypes: entityTypes.filter(Boolean).sort(),
+                types: entityTypes.filter(Boolean).sort().map((code) => ({ code, label: typeLabel(code), labelAr: typeLabelAr(code) })),
+                actions: ACTIONS,
+                users: users.map((u) => ({ id: String(u._id), name: u.name || '', count: u.count })),
+                periods: [{ value: 'today', label: 'Today' }, { value: '7d', label: 'Last 7 days' }, { value: '30d', label: 'Last 30 days' }, { value: '90d', label: 'Last 90 days' }],
+            },
+        });
+    } catch (err) { next(err); }
 }
 
-module.exports = { list, meta };
+module.exports = { list, meta, TYPES, typeLabel, typeLabelAr, buildFilter, toDto };

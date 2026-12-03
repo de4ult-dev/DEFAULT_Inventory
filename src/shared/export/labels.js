@@ -10,7 +10,7 @@ const L = {
     balance: 'Balance', description: 'Description', reference: 'Reference', category: 'Category', product: 'Product',
     stockReport: 'Stock per warehouse', customerStatement: 'Customer statement', supplierStatement: 'Supplier statement', cashboxReport: 'Cashbox movements',
     debit: 'Debit', credit: 'Credit', direction: 'Direction', in: 'In', out: 'Out', quantity: 'Quantity', cost: 'Cost',
-purchaseReturn: 'Purchase return', sourceDocument: 'Source document',
+purchaseReturn: 'Purchase return', sourceDocument: 'Source document', auditLog: 'Audit log', party: 'Party', user: 'User',
 invoices: 'Invoices', reason: 'Reason', refunded: 'Refunded', credited: 'Credited to customer', containerNumber: 'Container no.', departure: 'Departure', arrival: 'Arrival', received: 'Received', receipts: 'Receipts', goods: 'Goods', available: 'Available', damaged: 'Damaged', value: 'Value',
   },
   ar: {
@@ -23,7 +23,7 @@ invoices: 'Invoices', reason: 'Reason', refunded: 'Refunded', credited: 'Credite
     balance: 'الرصيد', description: 'البيان', reference: 'المرجع', category: 'الفئة', product: 'المنتج',
     stockReport: 'المخزون لكل مخزن', customerStatement: 'كشف حساب عميل', supplierStatement: 'كشف حساب مورد', cashboxReport: 'حركة الخزنة',
     debit: 'مدين', credit: 'دائن', direction: 'الاتجاه', in: 'وارد', out: 'صادر', quantity: 'الكمية', cost: 'التكلفة',
-    purchaseReturn: 'مرتجع مشتريات', sourceDocument: 'المستند المصدر',
+    purchaseReturn: 'مرتجع مشتريات', sourceDocument: 'المستند المصدر', auditLog: 'سجل التدقيق', party: 'الطرف', user: 'المستخدم',
 invoices: 'الفواتير', reason: 'السبب', refunded: 'المسترد', credited: 'رصيد للعميل', containerNumber: 'رقم الحاوية', departure: 'المغادرة', arrival: 'الوصول', received: 'المستلم', receipts: 'الاستلامات', goods: 'البضاعة', available: 'المتاح', damaged: 'التالف', value: 'القيمة',
   },
 };

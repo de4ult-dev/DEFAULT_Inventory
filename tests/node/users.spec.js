@@ -118,7 +118,7 @@ describe('audit log read', () => {
   it('roles', async () => {
     assert.equal((await api().get('/api/audit-logs')).status, 401);
     assert.equal((await api(sales).get('/api/audit-logs')).status, 403);
-    assert.equal((await api(mgr).get('/api/audit-logs')).status, 200);
+    assert.equal((await api(mgr).get('/api/audit-logs')).status, 403);
   });
   it('filters, newest first, names the person', async () => {
     const r = await api(admin).get(`/api/audit-logs?entityType=Invoice&entityId=${target._id}`);

@@ -471,6 +471,7 @@ async function createInvoice({
                 action: 'CREATE',
                 reason: notes || `Created invoice ${invoice.number} (${invoice.type})`,
                 before: null,
+                party: customer ? customer.name : '',
                 after: {
                     number: invoice.number,
                     type: invoice.type,

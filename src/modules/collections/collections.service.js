@@ -317,6 +317,9 @@ async function createCollection({
                 entityId: collectionDoc._id,
                 entityNumber: collectionDoc.number,
                 action: 'CREATE',
+                party: customer && customer.name ? customer.name : '',
+                amount: collectionDoc.originalAmount,
+                currency: collectionDoc.paymentCurrency,
                 reason: notes || `Recorded collection ${collectionDoc.number}`,
                 before: beforeCustomer,
                 after: {
