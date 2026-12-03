@@ -16,6 +16,7 @@ router.post('/drafts/:id/post', authorizeRoles(...WRITE_ROLES), ctrl.drafts.post
 router.post('/drafts/:id/discard', authorizeRoles(...WRITE_ROLES), ctrl.drafts.discard);
 
 router.get('/', ctrl.list);
+router.get('/:id/export', ctrl.exportOne);
 router.get('/:id', ctrl.getOne);
 router.post('/', authorizeRoles(...WRITE_ROLES), ctrl.create);
 router.post('/:id/cancel', authorizeRoles('SUPER_ADMIN', 'MANAGER'), ctrl.cancel);

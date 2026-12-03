@@ -1,0 +1,43 @@
+// Fixed words on printed documents. Only words change with the language: numbers, dates and currency codes never do.
+const L = {
+  en: {
+    invoice: 'Invoice', returnInvoice: 'Return', collection: 'Collection receipt', supplierPayment: 'Supplier payment',
+    container: 'Container', transfer: 'Warehouse transfer', number: 'No.', date: 'Date', status: 'Status', customer: 'Customer',
+    supplier: 'Supplier', warehouse: 'Warehouse', type: 'Type', dueDate: 'Due date', notes: 'Notes', item: 'Item', sku: 'SKU',
+    qty: 'Qty', unitPrice: 'Unit price', lineTotal: 'Total', total: 'Total', collected: 'Collected', open: 'Open', returned: 'Returned',
+    payments: 'Payments', cashbox: 'Cashbox', amount: 'Amount', currency: 'Currency', page: 'Page', of: 'of', usd: 'USD', kz: 'Kz',
+    phone: 'Phone', taxId: 'Tax ID', printedOn: 'Printed on', items: 'Items', none: '-', from: 'From', to: 'To',
+    balance: 'Balance', description: 'Description', reference: 'Reference', category: 'Category', product: 'Product',
+    stockReport: 'Stock per warehouse', customerStatement: 'Customer statement', supplierStatement: 'Supplier statement', cashboxReport: 'Cashbox movements',
+    debit: 'Debit', credit: 'Credit', direction: 'Direction', in: 'In', out: 'Out', quantity: 'Quantity', cost: 'Cost',
+  },
+  ar: {
+    invoice: 'فاتورة', returnInvoice: 'مرتجع', collection: 'إيصال تحصيل', supplierPayment: 'دفعة مورد',
+    container: 'حاوية', transfer: 'تحويل مخزني', number: 'الرقم', date: 'التاريخ', status: 'الحالة', customer: 'العميل',
+    supplier: 'المورد', warehouse: 'المخزن', type: 'النوع', dueDate: 'تاريخ الاستحقاق', notes: 'ملاحظات', item: 'الصنف', sku: 'الكود',
+    qty: 'الكمية', unitPrice: 'سعر الوحدة', lineTotal: 'الإجمالي', total: 'الإجمالي', collected: 'المحصل', open: 'المتبقي', returned: 'المرتجع',
+    payments: 'المدفوعات', cashbox: 'الخزنة', amount: 'المبلغ', currency: 'العملة', page: 'صفحة', of: 'من', usd: 'USD', kz: 'Kz',
+    phone: 'الهاتف', taxId: 'الرقم الضريبي', printedOn: 'تاريخ الطباعة', items: 'الأصناف', none: '-', from: 'من', to: 'إلى',
+    balance: 'الرصيد', description: 'البيان', reference: 'المرجع', category: 'الفئة', product: 'المنتج',
+    stockReport: 'المخزون لكل مخزن', customerStatement: 'كشف حساب عميل', supplierStatement: 'كشف حساب مورد', cashboxReport: 'حركة الخزنة',
+    debit: 'مدين', credit: 'دائن', direction: 'الاتجاه', in: 'وارد', out: 'صادر', quantity: 'الكمية', cost: 'التكلفة',
+  },
+};
+// Status words shown on documents.
+const STATUS = {
+  en: { Paid: 'Paid', Unpaid: 'Unpaid', Partial: 'Partial', Cancelled: 'Cancelled', Returned: 'Returned', Posted: 'Posted', Draft: 'Draft', Pending: 'Pending', Rejected: 'Rejected' },
+  ar: { Paid: 'مدفوعة', Unpaid: 'غير مدفوعة', Partial: 'مدفوعة جزئياً', Cancelled: 'ملغاة', Returned: 'مرتجعة', Posted: 'مرحّلة', Draft: 'مسودة', Pending: 'قيد الموافقة', Rejected: 'مرفوضة' },
+};
+
+// ?lang=ar|en wins, then Accept-Language; English when neither says Arabic.
+function pickLang(req) {
+  const q = String((req.query && req.query.lang) || '').toLowerCase();
+  if (q === 'ar' || q === 'en') return q;
+  const h = String(req.headers['accept-language'] || '').toLowerCase();
+  const first = h.split(',')[0].trim();
+  return first.startsWith('ar') ? 'ar' : 'en';
+}
+const t = (lang, key) => (L[lang] && L[lang][key]) || L.en[key] || key;
+const statusWord = (lang, s) => (STATUS[lang] && STATUS[lang][s]) || s;
+
+module.exports = { pickLang, t, statusWord };

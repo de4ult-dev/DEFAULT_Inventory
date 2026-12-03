@@ -13,6 +13,8 @@ const Product = require('../inventory/product');
 const { canOverridePrice } = require('../../shared/utils/pricePermission');
 const { makeDraftHandlers, baseDto, httpErr } = require('../../shared/utils/drafts');
 
+const { sendExport } = require('../../shared/export');
+
 const fail = (res, code, message) => res.status(code).json({ success: false, message });
 const validId = (id) => mongoose.Types.ObjectId.isValid(id);
 const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -148,6 +150,70 @@ async function getOne(req, res, next) {
     const ret = await returnedMap([inv._id]);
     res.json({ success: true, data: { ...toDto(inv, ret[String(inv._id)]), items: itemsOut, payments: pays.map(paymentDto) } });
   } catch (e) { next(e); }
+}
+
+// GET /api/invoices/:id/export?format=pdf|xlsx&lang=ar|en   (same permission as reading the invoice)
+// Both currencies are shown separately, nothing is converted.
+async function exportOne(req, res, next) {
+  try {
+    if (!validId(req.params.id)) return fail(res, 400, 'Invalid invoice id.');
+    const inv = await Invoice.findById(req.params.id).lean();
+    if (!inv) return fail(res, 404, 'Invoice not found.');
+    const [items, pays, wh] = await Promise.all([
+      InvoiceItem.find({ invoiceId: inv._id }).lean(),
+      Payment.find({ invoiceId: inv._id }).sort({ date: 1 }).lean(),
+      inv.warehouseId ? Warehouse.findById(inv.warehouseId).select('name').lean() : null,
+    ]);
+    const ret = await returnedMap([inv._id]);
+    const d = toDto(inv, ret[String(inv._id)]);
+    const money = (amount, cur) => (String(cur).toUpperCase() === 'USD' ? { usd: amount, kz: 0 } : { usd: 0, kz: amount });
+    return await sendExport(req, res, (lang, L) => ({
+      fileName: 'Invoice',
+      title: L('invoice'),
+      number: d.number,
+      status: d.status,
+      meta: [
+        [L('customer'), d.customer || ''],
+        [L('date'), d.date],
+        [L('type'), d.type],
+        [L('dueDate'), d.dueDate || ''],
+        [L('warehouse'), wh ? wh.name : ''],
+      ],
+      tables: [
+        {
+          heading: L('items'),
+          columns: [
+            { key: 'name', label: L('item'), weight: 4 },
+            { key: 'qty', label: L('qty'), weight: 1, align: 'end' },
+            { key: 'price', label: L('unitPrice'), weight: 2, align: 'end', kind: 'money' },
+            { key: 'total', label: L('lineTotal'), weight: 2, align: 'end', kind: 'money' },
+          ],
+          rows: items.map((i) => ({
+            name: `${i.skuSnapshot ? `${i.skuSnapshot}  ` : ''}${i.nameSnapshot || ''}`,
+            qty: i.quantity,
+            price: money(i.unitPrice, i.currency),
+            total: money(i.lineTotal, i.currency),
+          })),
+        },
+        ...(pays.length ? [{
+          heading: L('payments'),
+          columns: [
+            { key: 'date', label: L('date'), weight: 2 },
+            { key: 'number', label: L('number'), weight: 2 },
+            { key: 'amount', label: L('amount'), weight: 2, align: 'end', kind: 'money' },
+          ],
+          rows: pays.map((p) => ({ date: day(p.date), number: p.number, amount: money(p.originalAmount, p.paymentCurrency) })),
+        }] : []),
+      ],
+      totals: [
+        { label: L('total'), bold: true, ...d.total },
+        { label: L('collected'), ...d.collected },
+        { label: L('open'), bold: true, ...d.open },
+        ...((d.returned.usd || d.returned.kz) ? [{ label: L('returned'), ...d.returned }] : []),
+      ],
+      notes: d.notes,
+    }));
+  } catch (e) { return next(e); }
 }
 
 // POST /api/invoices
@@ -291,4 +357,4 @@ const drafts = makeDraftHandlers({
   },
 });
 
-module.exports = { list, getOne, create, cancel, toDto, returnedMap, drafts };
+module.exports = { list, getOne, exportOne, create, cancel, toDto, returnedMap, drafts };
