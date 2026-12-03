@@ -407,7 +407,7 @@ const expensesReport = reportHandler(() => require('../../modules/reports/report
     })),
   }],
   totals: [
-    { label: L('total'), ...(b.summary && b.summary.total ? b.summary.total : { usd: 0, kz: 0 }) },
+    { label: L('total'), ...(b.summary && b.summary.usd !== undefined ? { usd: b.summary.usd, kz: b.summary.kz } : { usd: 0, kz: 0 }) },
   ],
 }));
 
@@ -418,22 +418,24 @@ const partyBalancesReport = reportHandler(() => require('../../modules/reports/r
     {
       heading: L('customers'),
       columns: [
-        { key: 'name', label: L('customer'), weight: 5 }, { key: 'phone', label: L('phone'), weight: 3 },
-        { key: 'balance', label: L('balance'), weight: 2, align: 'end', kind: 'money' },
-        { key: 'credit', label: L('credit'), weight: 2, align: 'end', kind: 'money' },
-        { key: 'last', label: L('date'), weight: 2 },
+        { key: 'name', label: L('customer'), weight: 5 }, { key: 'code', label: L('code'), weight: 3 },
+        { key: 'phone', label: L('phone'), weight: 3 },
+        { key: 'balance', label: L('balance'), weight: 3, align: 'end', kind: 'money' },
+        { key: 'credit', label: L('credit'), weight: 3, align: 'end', kind: 'money' },
+        { key: 'last', label: L('lastPayment'), weight: 3 },
       ],
-      rows: (b.customers || []).map((c) => ({ name: c.name, phone: c.phone || '', balance: c.balance, credit: c.credit, last: c.lastPayment || '' })),
+      rows: (b.customers || []).map((c) => ({ name: c.name, code: c.code || '', phone: c.phone || '', balance: c.balance, credit: c.credit, last: c.lastPayment || L('none') })),
     },
     {
       heading: L('suppliers'),
       columns: [
-        { key: 'name', label: L('supplier'), weight: 5 }, { key: 'type', label: L('type'), weight: 2 },
-        { key: 'balance', label: L('balance'), weight: 2, align: 'end', kind: 'money' },
-        { key: 'advance', label: L('credit'), weight: 2, align: 'end', kind: 'money' },
-        { key: 'last', label: L('date'), weight: 2 },
+        { key: 'name', label: L('supplier'), weight: 5 }, { key: 'code', label: L('code'), weight: 3 },
+        { key: 'type', label: L('type'), weight: 2 },
+        { key: 'balance', label: L('balance'), weight: 3, align: 'end', kind: 'money' },
+        { key: 'advance', label: L('credit'), weight: 3, align: 'end', kind: 'money' },
+        { key: 'last', label: L('lastPayment'), weight: 3 },
       ],
-      rows: (b.suppliers || []).map((x) => ({ name: x.name, type: x.type || '', balance: x.balance, advance: x.advance, last: x.lastPayment || '' })),
+      rows: (b.suppliers || []).map((x) => ({ name: x.name, code: x.code || '', type: x.type || '', balance: x.balance, advance: x.advance, last: x.lastPayment || L('none') })),
     },
   ],
   totals: [
@@ -460,7 +462,7 @@ const cashboxMovementsReport = reportHandler(() => require('../../modules/report
     columns: [
       { key: 'date', label: L('date'), weight: 2 }, { key: 'box', label: L('cashbox'), weight: 3 },
       { key: 'ref', label: L('reference'), weight: 2 }, { key: 'desc', label: L('description'), weight: 4 },
-      { key: 'dir', label: L('direction'), weight: 1 }, { key: 'amount', label: L('amount'), weight: 2, align: 'end', kind: 'money' },
+      { key: 'dir', label: L('direction'), weight: 2 }, { key: 'amount', label: L('amount'), weight: 3, align: 'end', kind: 'money' },
     ],
     rows: (b.data || []).map((m) => ({
       date: day(m.date), box: (b.cashboxes || []).find((c) => c.cashboxId === m.cashboxId)?.name || '',
@@ -469,10 +471,8 @@ const cashboxMovementsReport = reportHandler(() => require('../../modules/report
     })),
   }],
   totals: [
-    { label: `${L('in')} USD`, ...{ usd: b.totals.inUsd, kz: 0 } },
-    { label: `${L('out')} USD`, ...{ usd: b.totals.outUsd, kz: 0 } },
-    { label: `${L('in')} Kz`, ...{ usd: 0, kz: b.totals.inKz } },
-    { label: `${L('out')} Kz`, ...{ usd: 0, kz: b.totals.outKz } },
+    { label: L('in'), ...{ usd: b.totals.inUsd, kz: b.totals.inKz } },
+    { label: L('out'), ...{ usd: b.totals.outUsd, kz: b.totals.outKz } },
   ],
 }));
 

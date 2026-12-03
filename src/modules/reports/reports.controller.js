@@ -124,7 +124,7 @@ async function partyBalances(req, res, next) {
       const days = daysSince(last);
       const owes = (c.balances?.usd || 0) > 0 || (c.balances?.kz || 0) > 0;
       return {
-        id: String(c._id), name: c.name, phone: c.phone || '',
+        id: String(c._id), code: c.code || '', name: c.name, phone: c.phone || '',
         balance: { usd: c.balances?.usd || 0, kz: c.balances?.kz || 0 },
         credit: { usd: c.creditBalances?.usd || 0, kz: c.creditBalances?.kz || 0 },
         lastPayment: last ? day(last) : null,
@@ -135,7 +135,7 @@ async function partyBalances(req, res, next) {
     let suppliers = ss.map((s) => {
       const last = lastSupOf[String(s._id)] || null;
       return {
-        id: String(s._id), name: s.name, type: s.type,
+        id: String(s._id), code: s.code || '', name: s.name, type: s.type,
         balance: { usd: s.balances?.usd || 0, kz: s.balances?.kz || 0 },
         advance: { usd: s.creditBalances?.usd || 0, kz: s.creditBalances?.kz || 0 },
         lastPayment: last ? day(last) : null,
