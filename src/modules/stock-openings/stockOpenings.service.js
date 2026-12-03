@@ -40,7 +40,7 @@ async function cleanOpening(b) {
     if (isNaN(new Date(b.date))) throw httpErr(400, 'Invalid date.');
     date = new Date(b.date);
   }
-  return { warehouseId: wh.id, items, date, notes: String(b.notes || '') };
+  return { warehouseId: wh.id, items, date, notes: String(b.notes || ''), reference: String(b.reference || '').trim().slice(0, 60) };
 }
 
 // Takes the number and puts the goods into the warehouse. Everything in one transaction.

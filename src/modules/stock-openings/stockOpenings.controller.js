@@ -7,9 +7,24 @@ const fail = (res, code, message) => res.status(code).json({ success: false, mes
 const validId = (id) => mongoose.Types.ObjectId.isValid(id);
 const day = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '');
 
+// Units and value at cost, split by currency. Nothing is ever converted or summed across the two.
+function summarize(items) {
+  let units = 0;
+  let valueUsd = 0;
+  let valueKz = 0;
+  for (const i of items) {
+    units += Number(i.quantity) || 0;
+    const v = (Number(i.quantity) || 0) * (Number(i.unitCost) || 0);
+    if (i.currency === 'USD') valueUsd += v; else valueKz += v;
+  }
+  const r2 = (n) => Math.round(n * 100) / 100;
+  return { units: r2(units), valueUsd: r2(valueUsd), valueKz: r2(valueKz) };
+}
+
 const toDto = (o) => ({
   id: String(o._id),
   number: o.number || null,
+  reference: o.reference || '',
   status: o.status,
   warehouseId: o.warehouseId ? String(o.warehouseId) : null,
   date: day(o.date) || null,
@@ -19,6 +34,8 @@ const toDto = (o) => ({
     quantity: i.quantity, unitCost: i.unitCost, currency: i.currency,
   })),
   itemsCount: (o.items || []).length,
+  // The frame's Summary card: total units, and the value at cost per currency, never added together.
+  summary: summarize(o.items || []),
   postedAt: o.postedAt || null,
   cancelReason: o.cancelReason || '',
   cancelledAt: o.cancelledAt || null,

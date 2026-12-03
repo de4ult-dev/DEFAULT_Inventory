@@ -21,6 +21,8 @@ const itemSchema = new mongoose.Schema(
 const stockOpeningSchema = new mongoose.Schema(
   {
     number: { type: String, trim: true, default: null },
+    // The reference typed on the document, kept beside the number the system gives it when posted.
+    reference: { type: String, trim: true, default: '' },
     status: { type: String, enum: ['DRAFT', 'POSTED', 'CANCELLED'], default: 'DRAFT', index: true },
     // null = main warehouse
     warehouseId: { type: mongoose.Schema.Types.ObjectId, ref: 'Warehouse', default: null },
