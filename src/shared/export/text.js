@@ -95,6 +95,22 @@ function wrap(doc, text, maxWidth, size, bold, baseRtl) {
   return out;
 }
 
+// Like wrap, but a word wider than the line on its own (a barcode, a long code) is cut into pieces that fit
+// instead of running over the next column.
+function fit(doc, text, maxWidth, size, bold, baseRtl) {
+  const out = [];
+  for (const ln of wrap(doc, text, maxWidth, size, bold, baseRtl)) {
+    if (width(doc, ln, size, bold, baseRtl) <= maxWidth) { out.push(ln); continue; }
+    let buf = '';
+    for (const ch of Array.from(ln)) {
+      const t = buf + ch;
+      if (buf && width(doc, t, size, bold, baseRtl) > maxWidth) { out.push(buf); buf = ch; } else buf = t;
+    }
+    if (buf) out.push(buf);
+  }
+  return out;
+}
+
 // Draw one line inside [x, x + w]. align: 'left' | 'right' | 'center'.
 function drawLine(doc, text, x, y, w, { size = 10, bold = false, align = 'left', rtl = false, color = '#000' } = {}) {
   const parts = atoms(doc, text, size, bold, rtl);
@@ -112,4 +128,4 @@ function drawLine(doc, text, x, y, w, { size = 10, bold = false, align = 'left',
   }
 }
 
-module.exports = { runs, visual, width, wrap, drawLine, isAr };
+module.exports = { runs, visual, width, wrap, fit, drawLine, isAr };

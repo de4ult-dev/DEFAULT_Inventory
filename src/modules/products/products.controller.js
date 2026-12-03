@@ -7,6 +7,11 @@ const {
 } = require('../inventory/inventory.service');
 
 const { loadLowStock, lowStockThreshold } = require('../settings/settings.service');
+const upload = require('../../shared/upload/files');
+
+// Product images: JPEG, PNG or WEBP, 5 MB, kept on the server disk and served only through the endpoint below.
+const IMAGE_DIR = 'products';
+const IMAGE_TYPES = ['jpeg', 'png', 'webp'];
 
 function toDto(p) {
   const stock = p.stock?.available || 0;
@@ -15,6 +20,16 @@ function toDto(p) {
     name: p.name,
     nameAr: p.nameAr || '',
     sku: p.sku,
+    barcode: p.barcode || '',
+    image: p.image && p.image.storedName
+      ? {
+        url: `/api/products/${p._id}/image`,
+        filename: p.image.filename || '',
+        mimeType: p.image.mimeType || '',
+        size: p.image.size || 0,
+        uploadedAt: p.image.uploadedAt || null,
+      }
+      : null,
     category: p.category || 'General',
     currency: p.currency,
     stock,
@@ -55,7 +70,7 @@ async function list(req, res, next) {
     if (lowStock === 'true') q['stock.available'] = { $lte: lowStockThreshold() };
     if (search) {
       const rx = new RegExp(esc(search), 'i');
-      q.$or = [{ name: rx }, { nameAr: rx }, { sku: rx }, { category: rx }];
+      q.$or = [{ name: rx }, { nameAr: rx }, { sku: rx }, { barcode: rx }, { category: rx }];
     }
     const rows = await Product.find(q).sort({ name: 1 }).lean();
     res.json({ success: true, total: rows.length, data: rows.map(toDto) });
@@ -156,6 +171,7 @@ async function create(req, res, next) {
       name: b.name,
       nameAr: String(b.nameAr || '').trim().slice(0, 200),
       sku: b.sku,
+      barcode: String(b.barcode || '').trim().slice(0, 64),
       category: b.category || 'General',
       currency,
       prices: { cash, credit, wholesale },
@@ -175,7 +191,7 @@ async function create(req, res, next) {
     const fresh = await Product.findById(p._id).lean();
     res.status(201).json({ success: true, data: toDto(fresh) });
   } catch (e) {
-    if (e.code === 11000) return fail(res, 409, 'SKU already exists.');
+    if (e.code === 11000) return fail(res, 409, e.keyPattern && e.keyPattern.barcode ? 'Barcode already exists on another product.' : 'SKU already exists.');
     next(e);
   }
 }
@@ -191,6 +207,7 @@ async function update(req, res, next) {
     if (b.name !== undefined) p.name = b.name;
     if (b.nameAr !== undefined) p.nameAr = String(b.nameAr || '').trim().slice(0, 200);
     if (b.sku !== undefined) p.sku = b.sku;
+    if (b.barcode !== undefined) p.barcode = String(b.barcode || '').trim().slice(0, 64);
     if (b.category !== undefined) p.category = b.category || 'General';
 
     const src = b.prices || {};
@@ -204,7 +221,7 @@ async function update(req, res, next) {
     await p.save();
     res.json({ success: true, data: toDto(p.toObject()) });
   } catch (e) {
-    if (e.code === 11000) return fail(res, 409, 'SKU already exists.');
+    if (e.code === 11000) return fail(res, 409, e.keyPattern && e.keyPattern.barcode ? 'Barcode already exists on another product.' : 'SKU already exists.');
     next(e);
   }
 }
@@ -221,4 +238,73 @@ async function setStatus(req, res, next) {
   } catch (e) { next(e); }
 }
 
-module.exports = { list, stats, categories, stockSummary, getOne, ledger, create, update, setStatus };
+// GET /api/products/barcode/:code  (a scan goes straight to the one product carrying the code)
+async function byBarcode(req, res, next) {
+  try {
+    const code = String(req.params.code || '').trim();
+    if (!code) return fail(res, 400, 'Barcode is required.');
+    await loadLowStock();
+    const p = await Product.findOne({ barcode: code }).lean();
+    if (!p) return fail(res, 404, 'No product carries this barcode.');
+    res.json({ success: true, data: toDto(p) });
+  } catch (e) { next(e); }
+}
+
+// ---- product image: POST/GET/DELETE /api/products/:id/image, raw body, 5 MB, JPEG/PNG/WEBP
+// POST /api/products/:id/image?filename=front.jpg   body: the raw image (Content-Type image/jpeg, image/png or image/webp)
+async function imageUpload(req, res, next) {
+  try {
+    if (!validId(req.params.id)) return fail(res, 400, 'Invalid product id.');
+    const buf = Buffer.isBuffer(req.body) ? req.body : null;
+    if (!buf || !buf.length) return fail(res, 400, 'Send the image as the request body (image/jpeg, image/png or image/webp).');
+    if (buf.length > upload.MAX_BYTES) return fail(res, 413, 'The image is larger than 5 MB.');
+    const kind = upload.sniff(buf, IMAGE_TYPES);
+    if (!kind) return fail(res, 400, 'Only JPEG, PNG or WEBP images are accepted.');
+    const p = await Product.findById(req.params.id);
+    if (!p) return fail(res, 404, 'Product not found.');
+    const old = p.image && p.image.storedName;
+    const storedName = await upload.store(IMAGE_DIR, String(p._id), buf, kind.ext);
+    p.image = {
+      filename: upload.shownName(req.query.filename, `product${kind.ext}`),
+      storedName,
+      mimeType: kind.mime,
+      size: buf.length,
+      uploadedAt: new Date(),
+      uploadedBy: req.user?._id || null,
+    };
+    await p.save();
+    await upload.remove(IMAGE_DIR, old);
+    res.status(201).json({ success: true, data: toDto(p.toObject()) });
+  } catch (e) { next(e); }
+}
+
+// GET /api/products/:id/image  (needs a login, like the rest of the product list)
+async function imageDownload(req, res, next) {
+  try {
+    if (!validId(req.params.id)) return fail(res, 400, 'Invalid product id.');
+    const p = await Product.findById(req.params.id).lean();
+    if (!p) return fail(res, 404, 'Product not found.');
+    if (!p.image || !p.image.storedName) return fail(res, 404, 'This product has no image.');
+    if (!upload.send(res, IMAGE_DIR, p.image)) return fail(res, 404, 'The image file is missing on the server.');
+  } catch (e) { next(e); }
+}
+
+// DELETE /api/products/:id/image
+async function imageRemove(req, res, next) {
+  try {
+    if (!validId(req.params.id)) return fail(res, 400, 'Invalid product id.');
+    const p = await Product.findById(req.params.id);
+    if (!p) return fail(res, 404, 'Product not found.');
+    if (!p.image || !p.image.storedName) return fail(res, 404, 'This product has no image.');
+    const old = p.image.storedName;
+    p.image = { filename: '', storedName: '', mimeType: '', size: 0, uploadedAt: null, uploadedBy: null };
+    await p.save();
+    await upload.remove(IMAGE_DIR, old);
+    res.json({ success: true, data: toDto(p.toObject()) });
+  } catch (e) { next(e); }
+}
+
+module.exports = {
+  list, stats, categories, stockSummary, getOne, ledger, byBarcode, create, update, setStatus,
+  imageUpload, imageDownload, imageRemove,
+};

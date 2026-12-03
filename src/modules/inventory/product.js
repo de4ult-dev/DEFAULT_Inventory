@@ -17,6 +17,18 @@ const productSchema = new mongoose.Schema(
         },
         // Optional Arabic name, searched together with name.
         nameAr: { type: String, trim: true, default: '' },
+        // The barcode printed on the box (EAN/UPC or the supplier's own code). Optional, but a scan has to land on one
+        // product, so two products may not carry the same code.
+        barcode: { type: String, trim: true, default: '' },
+        // Product image: kept on the server disk, served only through GET /api/products/:id/image.
+        image: {
+            filename: { type: String, default: '' },
+            storedName: { type: String, default: '' },
+            mimeType: { type: String, default: '' },
+            size: { type: Number, default: 0 },
+            uploadedAt: { type: Date, default: null },
+            uploadedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+        },
         category: {
             type: String,
             trim: true,
@@ -60,6 +72,8 @@ const productSchema = new mongoose.Schema(
 );
 
 productSchema.index({ name: 1 });
+// Empty barcodes stay out of the index, so a product without one is never a duplicate of another.
+productSchema.index({ barcode: 1 }, { unique: true, partialFilterExpression: { barcode: { $gt: '' } } });
 productSchema.index({ category: 1 });
 productSchema.index({ currency: 1, isActive: 1 });
 productSchema.index({ isActive: 1 });

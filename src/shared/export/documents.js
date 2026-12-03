@@ -163,6 +163,55 @@ const auditLog = async function exportAuditLog(req, res, next) {
   } catch (e) { return next(e); }
 };
 
+// The product list page's print/export button: the same filters as GET /api/products, printed.
+// Every value stays in the product's own currency; the total is one figure per currency, never added together.
+const productList = reportHandler(() => require('../../modules/products/products.controller').list, (b, L, lang, req) => {
+  const rows = b.data || [];
+  const q = req.query || {};
+  const value = { usd: 0, kz: 0 };
+  for (const p of rows) {
+    const v = (Number(p.stock) || 0) * (Number(p.cost) || 0);
+    if (String(p.currency).toUpperCase() === 'USD') value.usd += v; else value.kz += v;
+  }
+  const status = q.status === 'active' ? L('active') : q.status === 'inactive' ? L('inactive') : L('all');
+  return {
+    fileName: 'Products', title: L('productList'), number: '',
+    meta: [
+      [L('category'), !q.category || q.category === 'All' ? L('all') : q.category],
+      [L('status'), status],
+      [L('lowStockOnly'), q.lowStock === 'true' ? L('yes') : ''],
+      [L('search'), q.search || ''],
+      [L('productCount'), String(rows.length)],
+      [L('date'), day(new Date())],
+    ],
+    tables: [{
+      columns: [
+        // Weights are the width each column needs on A4 (a barcode is 13 digits, an amount is "108,000.00 Kz").
+        { key: 'sku', label: L('sku'), weight: 45 },
+        { key: 'barcode', label: L('barcode'), weight: 77 },
+        { key: 'name', label: L('product'), weight: 80 },
+        { key: 'category', label: L('category'), weight: 60 },
+        { key: 'stock', label: L('stock'), weight: 40, align: 'end' },
+        { key: 'cost', label: L('cost'), weight: 68, align: 'end', kind: 'amount' },
+        { key: 'price', label: L('price'), weight: 68, align: 'end', kind: 'amount' },
+        { key: 'value', label: L('value'), weight: 68, align: 'end', kind: 'amount' },
+      ],
+      rows: rows.map((p) => ({
+        sku: p.sku,
+        barcode: p.barcode || '',
+        // The Arabic name when the sheet is Arabic and the product has one.
+        name: lang === 'ar' && p.nameAr ? p.nameAr : p.name,
+        category: p.category || '',
+        stock: p.stock,
+        cost: { amount: p.cost, currency: p.currency },
+        price: { amount: p.price, currency: p.currency },
+        value: { amount: (Number(p.stock) || 0) * (Number(p.cost) || 0), currency: p.currency },
+      })),
+    }],
+    totals: [{ label: L('stockValue'), bold: true, usd: Math.round(value.usd * 100) / 100, kz: Math.round(value.kz * 100) / 100 }],
+  };
+});
+
 // ---- reports (same ?from=&to= filters as the statement endpoints)
 const ENTRY = {
   en: { INVOICE: 'Invoice', COLLECTION: 'Collection', RETURN: 'Return', PAYMENT: 'Payment', CONTAINER_ORDER: 'Container order', CONTAINER_RECEIPT: 'Container receipt', LOCAL_PURCHASE: 'Local purchase', PURCHASE_RETURN: 'Purchase return', OPENING_BALANCE: 'Opening balance', EXCHANGE: 'Exchange', ADJUSTMENT: 'Adjustment' },
@@ -240,4 +289,4 @@ const cashboxMovements = reportHandler(() => require('../../modules/treasury/cas
   ],
 }));
 
-module.exports = { customerStatement, supplierStatement, warehouseStock, cashboxMovements, returnInvoice, purchaseReturn, collection, supplierPayment, container, transfer, auditLog, capture };
+module.exports = { customerStatement, supplierStatement, warehouseStock, cashboxMovements, returnInvoice, purchaseReturn, collection, supplierPayment, container, transfer, auditLog, productList, capture };

@@ -1,8 +1,8 @@
 const path = require('path');
 const PDFDocument = require('pdfkit');
-const { drawLine, wrap, width } = require('./text');
+const { drawLine, wrap, fit, width } = require('./text');
 const { t, statusWord } = require('./labels');
-const { num, moneyLines } = require('./format');
+const { num, moneyLines, amountText } = require('./format');
 
 const FONT_DIR = path.join(__dirname, '..', '..', '..', 'assets', 'fonts');
 const M = 40; // page margin
@@ -26,7 +26,9 @@ const lineH = (size) => size * 1.45;
  * spec: {
  *   title, number, status, company: {name, legalName, phone, email, address, city, country, taxId},
  *   meta: [[label, value]],
- *   tables: [{ heading?, columns: [{ key, label, align?: 'start'|'end'|'center', weight?, kind?: 'text'|'money' }], rows: [{...}] }],
+ *   tables: [{ heading?, columns: [{ key, label, align?: 'start'|'end'|'center', weight?, kind?: 'text'|'money'|'amount' }], rows: [{...}] }],
+ *     kind 'money' takes { usd, kz } and shows each currency it holds; kind 'amount' takes { amount, currency }
+ *     and shows the one currency the row is in.
  *   totals: [{ label, usd, kz }]   // every row shows both currencies, never added together
  *   notes, footer
  * }
@@ -105,8 +107,10 @@ function renderPdf(spec, lang = 'en') {
 
     function cellLines(col, v, w) {
       if (col.kind === 'money') return moneyLines(v);
+      // One currency, the row's own: a zero still shows its currency (0.00 Kz, never a guessed USD).
+      if (col.kind === 'amount') return fit(doc, amountText(v && v.amount !== undefined ? v.amount : 0, (v && v.currency) || '').trim(), w - 8, 9, false, rtl);
       const s = v === null || v === undefined ? '' : String(v);
-      return wrap(doc, s, w - 8, 9, false, rtl);
+      return fit(doc, s, w - 8, 9, false, rtl);
     }
 
     function table(tb) {
@@ -123,9 +127,11 @@ function renderPdf(spec, lang = 'en') {
         y += lineH(11) + 2;
       }
       const head = () => {
-        const h = lineH(9) + 6;
+        // A long heading wraps inside its column instead of running into the next one.
+        const lines = cols.map((c, i) => fit(doc, c.label, ws[i] - 8, 9, true, rtl));
+        const h = Math.max(1, ...lines.map((l) => l.length)) * lineH(9) + 6;
         doc.rect(L, y, W, h).fill(HEAD_BG);
-        cols.forEach((c, i) => text(c.label, xs[i] + 4, y + 3, ws[i] - 8, { size: 9, bold: true, align: alignOf(c.align), color: INK }));
+        cols.forEach((c, i) => lines[i].forEach((ln, j) => text(ln, xs[i] + 4, y + 3 + j * lineH(9), ws[i] - 8, { size: 9, bold: true, align: alignOf(c.align), color: INK })));
         y += h;
       };
       ensure(60);

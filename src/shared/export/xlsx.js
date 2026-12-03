@@ -31,7 +31,10 @@ async function renderXlsx(spec, lang = 'en') {
     // A money column becomes two numeric columns: USD and Kz.
     const flat = [];
     for (const col of tb.columns) {
-      if (col.kind === 'money') {
+      // One currency per row: a single number column, each cell formatted with its own currency.
+      if (col.kind === 'amount') {
+        flat.push({ key: col.key, label: col.label, get: (r) => Number(((r[col.key] || {}).amount) || 0), num: true, amount: true });
+      } else if (col.kind === 'money') {
         flat.push({ label: `${col.label} (USD)`, get: (r) => Number(((r[col.key] || {}).usd) || 0), num: true });
         flat.push({ label: `${col.label} (Kz)`, get: (r) => Number(((r[col.key] || {}).kz) || 0), num: true });
       } else flat.push({ label: col.label, get: (r) => (r[col.key] === undefined || r[col.key] === null ? '' : col.kind === 'number' ? Number(r[col.key]) : r[col.key]), num: col.kind === 'number', align: col.align });
@@ -49,7 +52,12 @@ async function renderXlsx(spec, lang = 'en') {
       r.eachCell((cell, i) => {
         cell.font = font;
         cell.alignment = al(flat[i - 1].num ? (rtl ? 'left' : 'right') : start);
-        if (flat[i - 1].num && typeof cell.value === 'number') cell.numFmt = flat[i - 1].label.includes('(') ? '#,##0.00' : '#,##0.######';
+        if (flat[i - 1].num && typeof cell.value === 'number') {
+          if (flat[i - 1].amount) {
+            const cur = ((row[flat[i - 1].key] || {}).currency) || '';
+            cell.numFmt = cur === 'USD' || cur === 'Kz' ? `#,##0.00 "${cur}"` : '#,##0.00';
+          } else cell.numFmt = flat[i - 1].label.includes('(') ? '#,##0.00' : '#,##0.######';
+        }
       });
     }
     ws.addRow([]);
