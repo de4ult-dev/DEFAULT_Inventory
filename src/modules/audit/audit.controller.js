@@ -100,6 +100,8 @@ function toDto(a) {
         amount: money.amount,
         currency: money.currency,
         userName: p && p.fullName ? p.fullName : '',
+        // The role the person was signed in with, so a row says who acted and as what.
+        userRole: p && p.role ? p.role : '',
         performedByName: p && p.fullName ? p.fullName : '',
         performedById: p && p._id ? String(p._id) : p ? String(p) : null,
         reason: a.reason || '',
@@ -169,7 +171,7 @@ async function list(req, res, next) {
         const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 10, 1), 200);
         const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
         const [rows, total] = await Promise.all([
-            AuditLog.find(built.filter).sort({ timestamp: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).populate('performedBy', 'fullName').lean(),
+            AuditLog.find(built.filter).sort({ timestamp: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).populate('performedBy', 'fullName role').lean(),
             AuditLog.countDocuments(built.filter),
         ]);
         res.json({ success: true, total, page, limit, pages: Math.max(1, Math.ceil(total / limit)), count: rows.length, data: rows.map(toDto) });
@@ -187,7 +189,7 @@ async function meta(req, res, next) {
                 { $sort: { count: -1 } },
                 { $limit: 200 },
                 { $lookup: { from: 'users', localField: '_id', foreignField: '_id', as: 'u' } },
-                { $project: { _id: 1, count: 1, name: { $ifNull: [{ $arrayElemAt: ['$u.fullName', 0] }, ''] } } },
+                { $project: { _id: 1, count: 1, name: { $ifNull: [{ $arrayElemAt: ['$u.fullName', 0] }, ''] }, role: { $ifNull: [{ $arrayElemAt: ['$u.role', 0] }, ''] } } },
             ]),
         ]);
         res.json({
@@ -196,7 +198,7 @@ async function meta(req, res, next) {
                 entityTypes: entityTypes.filter(Boolean).sort(),
                 types: entityTypes.filter(Boolean).sort().map((code) => ({ code, label: typeLabel(code), labelAr: typeLabelAr(code) })),
                 actions: ACTIONS,
-                users: users.map((u) => ({ id: String(u._id), name: u.name || '', count: u.count })),
+                users: users.map((u) => ({ id: String(u._id), name: u.name || '', role: u.role || '', count: u.count })),
                 periods: [{ value: 'today', label: 'Today' }, { value: '7d', label: 'Last 7 days' }, { value: '30d', label: 'Last 30 days' }, { value: '90d', label: 'Last 90 days' }],
             },
         });

@@ -8,6 +8,7 @@ const {
 
 const { loadLowStock, lowStockThreshold } = require('../settings/settings.service');
 const upload = require('../../shared/upload/files');
+const { logAudit } = require('../../shared/services/audit.service');
 
 // Product images: JPEG, PNG or WEBP, 5 MB, kept on the server disk and served only through the endpoint below.
 const IMAGE_DIR = 'products';
@@ -149,6 +150,21 @@ async function ledger(req, res, next) {
   } catch (e) { next(e); }
 }
 
+// What the audit log keeps of a product: enough to read the row and see what changed, no stock levels.
+function productSnapshot(p) {
+  return {
+    name: p.name,
+    nameAr: p.nameAr || '',
+    sku: p.sku,
+    barcode: p.barcode || '',
+    category: p.category || '',
+    currency: p.currency,
+    cost: p.cost || 0,
+    prices: { cash: p.prices?.cash || 0, credit: p.prices?.credit || 0, wholesale: p.prices?.wholesale || 0 },
+    isActive: p.isActive !== false,
+  };
+}
+
 // POST /api/products
 // body: { name, sku, category, currency:'USD'|'Kz', cost, price | prices:{cash,credit,wholesale}, openingStock }
 async function create(req, res, next) {
@@ -189,6 +205,15 @@ async function create(req, res, next) {
       });
     }
     const fresh = await Product.findById(p._id).lean();
+    await logAudit({
+      entityType: 'Product',
+      entityId: fresh._id,
+      entityNumber: fresh.sku,
+      action: 'CREATE',
+      reason: `Product ${fresh.sku} created`,
+      after: productSnapshot(fresh),
+      performedBy: req.user?._id || null,
+    });
     res.status(201).json({ success: true, data: toDto(fresh) });
   } catch (e) {
     if (e.code === 11000) return fail(res, 409, e.keyPattern && e.keyPattern.barcode ? 'Barcode already exists on another product.' : 'SKU already exists.');
@@ -203,6 +228,7 @@ async function update(req, res, next) {
     const b = req.body || {};
     const p = await Product.findById(req.params.id);
     if (!p) return fail(res, 404, 'Product not found.');
+    const before = productSnapshot(p);
 
     if (b.name !== undefined) p.name = b.name;
     if (b.nameAr !== undefined) p.nameAr = String(b.nameAr || '').trim().slice(0, 200);
@@ -219,6 +245,16 @@ async function update(req, res, next) {
       p.prices[k] = n;
     }
     await p.save();
+    await logAudit({
+      entityType: 'Product',
+      entityId: p._id,
+      entityNumber: p.sku,
+      action: 'UPDATE',
+      reason: `Product ${p.sku} updated`,
+      before,
+      after: productSnapshot(p),
+      performedBy: req.user?._id || null,
+    });
     res.json({ success: true, data: toDto(p.toObject()) });
   } catch (e) {
     if (e.code === 11000) return fail(res, 409, e.keyPattern && e.keyPattern.barcode ? 'Barcode already exists on another product.' : 'SKU already exists.');
@@ -234,6 +270,15 @@ async function setStatus(req, res, next) {
     if (typeof isActive !== 'boolean') return fail(res, 400, 'isActive (true/false) is required.');
     const p = await Product.findByIdAndUpdate(req.params.id, { isActive }, { new: true }).lean();
     if (!p) return fail(res, 404, 'Product not found.');
+    await logAudit({
+      entityType: 'Product',
+      entityId: p._id,
+      entityNumber: p.sku,
+      action: 'UPDATE',
+      reason: `Product ${p.sku} ${isActive ? 'activated' : 'deactivated'}`,
+      after: productSnapshot(p),
+      performedBy: req.user?._id || null,
+    });
     res.json({ success: true, data: toDto(p) });
   } catch (e) { next(e); }
 }
@@ -274,6 +319,15 @@ async function imageUpload(req, res, next) {
     };
     await p.save();
     await upload.remove(IMAGE_DIR, old);
+    await logAudit({
+      entityType: 'Product',
+      entityId: p._id,
+      entityNumber: p.sku,
+      action: 'UPDATE',
+      reason: `Picture of product ${p.sku} set`,
+      after: { picture: p.image.filename },
+      performedBy: req.user?._id || null,
+    });
     res.status(201).json({ success: true, data: toDto(p.toObject()) });
   } catch (e) { next(e); }
 }
@@ -300,6 +354,14 @@ async function imageRemove(req, res, next) {
     p.image = { filename: '', storedName: '', mimeType: '', size: 0, uploadedAt: null, uploadedBy: null };
     await p.save();
     await upload.remove(IMAGE_DIR, old);
+    await logAudit({
+      entityType: 'Product',
+      entityId: p._id,
+      entityNumber: p.sku,
+      action: 'UPDATE',
+      reason: `Picture of product ${p.sku} removed`,
+      performedBy: req.user?._id || null,
+    });
     res.json({ success: true, data: toDto(p.toObject()) });
   } catch (e) { next(e); }
 }

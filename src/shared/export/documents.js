@@ -140,12 +140,13 @@ const auditLog = async function exportAuditLog(req, res, next) {
       meta: [[L('from'), (req.query && req.query.from) || ''], [L('to'), (req.query && req.query.to) || ''], [L('date'), day(new Date())]],
       tables: [{
         columns: [
-          { key: 'date', label: L('date'), weight: 2 },
+          { key: 'date', label: L('date'), weight: 2.8 },
           { key: 'type', label: L('type'), weight: 2 },
-          { key: 'ref', label: L('reference'), weight: 2 },
-          { key: 'party', label: L('party'), weight: 3 },
-          { key: 'amount', label: L('amount'), weight: 2, align: 'end' },
-          { key: 'user', label: L('user'), weight: 2 },
+          { key: 'ref', label: L('reference'), weight: 1.8 },
+          { key: 'party', label: L('party'), weight: 2.2 },
+          { key: 'amount', label: L('amount'), weight: 1.7, align: 'end' },
+          // the name and the role it acted with, on one line
+          { key: 'user', label: L('user'), weight: 4.4 },
         ],
         rows: rows.map((r) => ({
           date: r.timestamp ? new Date(r.timestamp).toISOString().slice(0, 16).replace('T', ' ') : '',
@@ -155,7 +156,8 @@ const auditLog = async function exportAuditLog(req, res, next) {
           party: /^[0-9a-f]{24}$/i.test(String(r.party || '').trim()) ? '' : (r.party || ''),
           // One column, the currency written with the amount, exactly like the page. Nothing is converted or summed.
           amount: r.amount === null || r.amount === undefined ? L('none') : `${num(r.amount)} ${r.currency || ''}`.trim(),
-          user: r.userName || '',
+          // Who did it, and the role they were signed in with.
+          user: r.userName ? `${r.userName}${r.userRole ? ` (${r.userRole})` : ''}` : '',
         })),
       }],
       totals: [],
