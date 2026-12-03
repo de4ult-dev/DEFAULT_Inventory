@@ -18,7 +18,8 @@ const expenseSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['POSTED', 'CANCELLED'],
+      // PENDING = waiting for a manager (no money moved yet); REJECTED = a manager said no (closed, nothing moved).
+      enum: ['PENDING', 'POSTED', 'CANCELLED', 'REJECTED'],
       default: 'POSTED',
     },
     amount: {
@@ -91,6 +92,9 @@ const expenseSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    rejectReason: { type: String, trim: true, default: '' },
+    rejectedAt: { type: Date, default: null },
+    rejectedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     cancelledAt: {
       type: Date,
       default: null,

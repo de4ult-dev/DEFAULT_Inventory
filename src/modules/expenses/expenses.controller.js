@@ -3,7 +3,8 @@ const path = require('path');
 const mongoose = require('mongoose');
 const Expense = require('./expense');
 const User = require('../users/user');
-const { createExpense, editExpense, cancelExpense } = require('./expenses.service');
+const { createExpense, editExpense, cancelExpense, approveExpense, rejectExpense } = require('./expenses.service');
+const { notifyRoles } = require('../notifications/notifications.service');
 const cats = require('./expenseCategories.service');
 const { normalizeCurrency } = require('../../shared/utils/guards');
 const { toDecimal } = require('../../shared/utils/money');
@@ -12,7 +13,7 @@ const fail = (res, code, message) => res.status(code).json({ success: false, mes
 const validId = (id) => mongoose.Types.ObjectId.isValid(id);
 const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const day = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '');
-const STATUS = { POSTED: 'Posted', CANCELLED: 'Cancelled' };
+const STATUS = { PENDING: 'Pending', POSTED: 'Posted', CANCELLED: 'Cancelled', REJECTED: 'Rejected' };
 const name = (u) => (u && u.fullName ? u.fullName : '');
 
 // An expense is in ONE currency (amount + currency). When it was paid from a cashbox of the
@@ -128,7 +129,7 @@ async function summary(req, res, next) {
   } catch (e) { next(e); }
 }
 
-// GET /api/expenses?search=&category=&status=posted|cancelled&cashboxId=&currency=&from=&to=
+// GET /api/expenses?search=&category=&status=pending|posted|cancelled|rejected&cashboxId=&currency=&from=&to=
 // totals: sum of POSTED expenses per currency, never added together.
 async function list(req, res, next) {
   try {
@@ -137,7 +138,7 @@ async function list(req, res, next) {
     const cat = String(category || '').toUpperCase();
     if (cat) q.category = cat;
     const s = String(status || '').toUpperCase();
-    if (['POSTED', 'CANCELLED'].includes(s)) q.status = s;
+    if (['PENDING', 'POSTED', 'CANCELLED', 'REJECTED'].includes(s)) q.status = s;
     if (cashboxId && validId(cashboxId)) q.cashboxId = cashboxId;
     const cur = normalizeCurrency(currency);
     if (['USD', 'Kz'].includes(cur)) q.currency = cur;
@@ -218,10 +219,36 @@ async function create(req, res, next) {
       userRole: req.user.role,
       date,
     });
+    if (out.pending) {
+      await notifyRoles({
+        roles: ['SUPER_ADMIN', 'MANAGER'], type: 'EXPENSE_PENDING',
+        title: `Expense ${out.expense.number} is waiting for approval`,
+        entityType: 'Expense', entityId: out.expense._id, exceptUserId: req.user._id, dedupeKey: `expense-pending:${out.expense._id}`,
+      });
+    }
     res.status(201).json({
       success: true,
       data: { ...toDto(out.expense.toObject()), cashboxBalance: out.cashbox.balance },
     });
+  } catch (e) { next(e); }
+}
+
+// POST /api/expenses/:id/approve   (SUPER_ADMIN / MANAGER by route role; nothing in the body counts)
+async function approve(req, res, next) {
+  try {
+    if (!validId(req.params.id)) return fail(res, 400, 'Invalid expense id.');
+    const out = await approveExpense({ expenseId: req.params.id, userRole: req.user.role, performedBy: req.user._id });
+    const e = await Expense.findById(out.expense._id).populate('createdBy', 'fullName').populate('approvedBy', 'fullName').lean();
+    res.json({ success: true, data: { ...toDto(e), cashboxBalance: out.cashbox.balance } });
+  } catch (e) { next(e); }
+}
+
+// POST /api/expenses/:id/reject  body: { reason? }   (SUPER_ADMIN / MANAGER by route role)
+async function reject(req, res, next) {
+  try {
+    if (!validId(req.params.id)) return fail(res, 400, 'Invalid expense id.');
+    const out = await rejectExpense({ expenseId: req.params.id, reason: (req.body || {}).reason || '', userRole: req.user.role, performedBy: req.user._id });
+    res.json({ success: true, data: toDto(out.expense.toObject()) });
   } catch (e) { next(e); }
 }
 
@@ -343,5 +370,5 @@ async function receiptRemove(req, res, next) {
 
 module.exports = {
   categories, categoriesManage, categoryCreate, categoryUpdate, categoryStatus, summary,
-  list, getOne, create, update, cancel, receiptUpload, receiptDownload, receiptRemove, toDto,
+  list, getOne, create, update, cancel, approve, reject, receiptUpload, receiptDownload, receiptRemove, toDto,
 };

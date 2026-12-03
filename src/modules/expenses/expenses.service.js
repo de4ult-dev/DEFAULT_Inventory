@@ -33,6 +33,13 @@ function hasManagerApproval({ userRole = null } = {}) {
     return typeof userRole === 'string' && ['SUPER_ADMIN', 'MANAGER'].includes(userRole);
 }
 
+// When must a non-manager's expense wait for a manager? Kept in one place so the rule is easy to change.
+// Today: when the payout is more than the cashbox holds. Managers and super admins are never held
+// (they get the normal 400). Approval itself still needs the money to be there: no overdraft, ever.
+function needsManagerApproval({ userRole, enoughMoney }) {
+    return !enoughMoney && !hasManagerApproval({ userRole });
+}
+
 function getCashboxBalanceByCurrency(cashbox, currency) {
     const norm = normalizeCurrency(currency);
     if (cashbox.balances && typeof cashbox.balances === 'object') {
@@ -115,7 +122,25 @@ async function createExpense({
         );
 
         const cashboxBalDec = getCashboxBalanceByCurrency(cashbox, cashbox.currency);
-        if (!allowOverdraft && cashboxBalDec.lt(conv.convertedAmount)) {
+        const enoughMoney = !cashboxBalDec.lt(conv.convertedAmount);
+        if (!allowOverdraft && !enoughMoney && needsManagerApproval({ userRole, enoughMoney })) {
+            // Wait for a manager: the expense exists with a number but no cash moves yet.
+            const pendingNumber = await getNextSequence('EXPENSE', 'EXP', session);
+            const [pendingDoc] = await Expense.create([{
+                number: pendingNumber, category: normalizedCategory, status: 'PENDING', amount: cleanAmount, currency: expCurrency,
+                cashboxId: cashbox._id, cashboxNameSnapshot: cashbox.name, paidAmount: conv.convertedAmount, paidCurrency: cashbox.currency,
+                exchangeRate: conv.rateUsed, isLumpSum: Boolean(isLumpSum), periodFrom: periodFrom || null, periodTo: periodTo || null,
+                approvedBy: null, description, date, createdBy: performedBy,
+            }], { session });
+            await logAudit({
+                entityType: 'Expense', entityId: pendingDoc._id, entityNumber: pendingDoc.number, action: 'CREATE',
+                reason: description || `Expense ${pendingDoc.number} waiting for approval`, before: null,
+                after: { number: pendingDoc.number, category: pendingDoc.category, status: 'PENDING', amount: pendingDoc.amount, currency: pendingDoc.currency, paidAmount: pendingDoc.paidAmount, paidCurrency: pendingDoc.paidCurrency },
+                performedBy, timestamp: date,
+            }, session);
+            return { expense: pendingDoc, cashbox, cashMove: null, pending: true };
+        }
+        if (!allowOverdraft && !enoughMoney) {
             const err = new Error(
                 `Insufficient balance in cashbox "${cashbox.name}" (${cashbox.currency}). Available: ${cashboxBalDec.toNumber()}, required: ${conv.convertedAmount}.`
             );
@@ -238,6 +263,11 @@ async function cancelExpense({
             err.statusCode = 400;
             throw err;
         }
+        if (expense.status !== 'POSTED') {
+            const err = new Error(`Expense ${expense.number} is ${expense.status.toLowerCase()}: no money moved, so there is nothing to cancel. Use reject for a pending expense.`);
+            err.statusCode = 400;
+            throw err;
+        }
 
         const cashbox = await Cashbox.findById(expense.cashboxId).session(session);
         if (!cashbox) {
@@ -343,6 +373,16 @@ async function editExpense({ expenseId, changes = {}, userRole = null, performed
             err.statusCode = 400;
             throw err;
         }
+        if (expense.status === 'REJECTED') {
+            const err = new Error(`Expense ${expense.number} was rejected and cannot be edited.`);
+            err.statusCode = 400;
+            throw err;
+        }
+        if (expense.status === 'PENDING' && touchesMoney) {
+            const err = new Error(`Expense ${expense.number} is waiting for approval. Reject it and record a new one to change the amount, currency or cashbox.`);
+            err.statusCode = 400;
+            throw err;
+        }
         const before = {
             category: expense.category, amount: expense.amount, currency: expense.currency, cashboxId: String(expense.cashboxId),
             paidAmount: expense.paidAmount, paidCurrency: expense.paidCurrency, exchangeRate: expense.exchangeRate,
@@ -439,8 +479,79 @@ async function editExpense({ expenseId, changes = {}, userRole = null, performed
     });
 }
 
+/**
+ * A manager approves a pending expense: the money leaves the cashbox now and the expense becomes POSTED.
+ * By role only (SUPER_ADMIN / MANAGER); nothing in the request can grant it. The cashbox must still hold the money.
+ */
+async function approveExpense({ expenseId, userRole = null, performedBy = null, date = new Date() }) {
+    if (!hasManagerApproval({ userRole })) {
+        const err = new Error('Manager approval is required to approve an expense.');
+        err.statusCode = 403;
+        throw err;
+    }
+    return runInTransaction(async (session) => {
+        const expense = await Expense.findById(expenseId).session(session);
+        if (!expense) { const err = new Error('Expense not found.'); err.statusCode = 404; throw err; }
+        if (expense.status !== 'PENDING') {
+            const err = new Error(`Expense ${expense.number} is ${expense.status.toLowerCase()}, not waiting for approval.`);
+            err.statusCode = 400;
+            throw err;
+        }
+        const note = expense.description || `${expense.category} expense (${expense.number})`;
+        const cashRes = await recordCashMovement({
+            cashboxId: expense.cashboxId, direction: 'OUT', amount: expense.paidAmount, currency: expense.paidCurrency,
+            category: 'EXPENSE', referenceType: 'EXPENSE', referenceNumber: expense.number,
+            description: note, reason: `Expense ${expense.number} [${expense.category}] approved`, performedBy, date: expense.date,
+        }, session);
+        expense.status = 'POSTED';
+        expense.approvedBy = performedBy;
+        expense.updatedBy = performedBy;
+        await expense.save({ session });
+        await logAudit({
+            entityType: 'Expense', entityId: expense._id, entityNumber: expense.number, action: 'POST',
+            reason: `Approved expense ${expense.number}`, before: { status: 'PENDING' },
+            after: { status: 'POSTED', approvedBy: String(performedBy), paidAmount: expense.paidAmount, paidCurrency: expense.paidCurrency },
+            performedBy, timestamp: date,
+        }, session);
+        return { expense, cashbox: cashRes.cashbox, cashMove: cashRes.cashMove };
+    });
+}
+
+/** A manager rejects a pending expense: it closes, no money ever moves. */
+async function rejectExpense({ expenseId, reason = '', userRole = null, performedBy = null, date = new Date() }) {
+    if (!hasManagerApproval({ userRole })) {
+        const err = new Error('Manager approval is required to reject an expense.');
+        err.statusCode = 403;
+        throw err;
+    }
+    return runInTransaction(async (session) => {
+        const expense = await Expense.findById(expenseId).session(session);
+        if (!expense) { const err = new Error('Expense not found.'); err.statusCode = 404; throw err; }
+        if (expense.status !== 'PENDING') {
+            const err = new Error(`Expense ${expense.number} is ${expense.status.toLowerCase()}, not waiting for approval.`);
+            err.statusCode = 400;
+            throw err;
+        }
+        expense.status = 'REJECTED';
+        expense.rejectReason = String(reason || '').trim();
+        expense.rejectedAt = date;
+        expense.rejectedBy = performedBy;
+        expense.updatedBy = performedBy;
+        await expense.save({ session });
+        await logAudit({
+            entityType: 'Expense', entityId: expense._id, entityNumber: expense.number, action: 'CANCEL',
+            reason: expense.rejectReason || `Rejected expense ${expense.number}`, before: { status: 'PENDING' },
+            after: { status: 'REJECTED', rejectedBy: String(performedBy) }, performedBy, timestamp: date,
+        }, session);
+        return { expense };
+    });
+}
+
 module.exports = {
     ALLOWED_CATEGORIES,
+    approveExpense,
+    rejectExpense,
+    needsManagerApproval,
     createExpense,
     editExpense,
     cancelExpense,

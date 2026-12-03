@@ -66,9 +66,10 @@ describe('expenses: create', () => {
     assert.equal(e2.isLumpSum, false);
     assert.equal(await box(boxKz), 6600);
   });
-  it('no money, inactive cashbox: refused, nothing moves', async () => {
-    assert.equal((await post(acc, '/api/expenses', exp({ amount: 999999 }))).status, 400);
-    assert.equal((await post(acc, '/api/expenses', exp({ cashboxId: String(boxUsd._id), currency: 'USD', amount: 80 }))).status, 400);
+  // A manager over the balance is refused. An accountant over the balance waits for approval: see expenses-approval.spec.js.
+  it('no money (manager), inactive cashbox: refused, nothing moves', async () => {
+    assert.equal((await post(mgr, '/api/expenses', exp({ amount: 999999 }))).status, 400);
+    assert.equal((await post(mgr, '/api/expenses', exp({ cashboxId: String(boxUsd._id), currency: 'USD', amount: 80 }))).status, 400);
     await Cashbox.updateOne({ _id: boxUsd._id }, { isActive: false });
     assert.equal((await post(acc, '/api/expenses', exp({ cashboxId: String(boxUsd._id), currency: 'USD', amount: 5 }))).status, 400);
     await Cashbox.updateOne({ _id: boxUsd._id }, { isActive: true });
@@ -76,7 +77,7 @@ describe('expenses: create', () => {
     assert.equal(await box(boxUsd), 50);
   });
   it('an approval or overdraft flag in the body does nothing', async () => {
-    const r = await post(acc, '/api/expenses', exp({ amount: 999999, allowOverdraft: true, isApproved: true }));
+    const r = await post(mgr, '/api/expenses', exp({ amount: 999999, allowOverdraft: true, isApproved: true }));
     assert.equal(r.status, 400);
   });
 });

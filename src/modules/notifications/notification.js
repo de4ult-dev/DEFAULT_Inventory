@@ -7,6 +7,7 @@ const TYPES = [
   'LOW_STOCK',
   'CREDIT_LIMIT_REACHED',
   'COLLECTION_OVERDUE',
+  'EXPENSE_PENDING', // an expense is waiting for a manager's approval
 ];
 
 const notificationSchema = new mongoose.Schema(

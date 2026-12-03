@@ -33,7 +33,7 @@ async function getDashboardSummary({ from = null, to = null } = {}) {
             Customer.find({ isActive: { $ne: false } }).lean(),
             Supplier.find({ isActive: { $ne: false } }).lean(),
             Invoice.find({ status: { $ne: 'CANCELLED' }, ...dateFilter }).lean(),
-            Expense.find({ status: { $ne: 'CANCELLED' }, ...dateFilter }).lean(),
+            Expense.find({ status: 'POSTED', ...dateFilter }).lean(),
             getInventoryValuation({ includeInactive: false }),
         ]);
 

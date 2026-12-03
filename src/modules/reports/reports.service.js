@@ -54,7 +54,7 @@ async function getSalesReport({ from = null, to = null, customerId = null, statu
 }
 
 async function getExpensesReport({ from = null, to = null, category = null, cashboxId = null } = {}) {
-    const query = { status: { $ne: 'CANCELLED' } };
+    const query = { status: 'POSTED' };
     const dateRange = buildDateRange(from, to);
     if (dateRange) query.date = dateRange;
     if (category) query.category = String(category).toUpperCase();

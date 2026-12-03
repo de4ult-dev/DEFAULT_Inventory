@@ -26,6 +26,8 @@ router.put('/:id', authorizeRoles(...WRITE_ROLES), ctrl.update);
 router.post('/:id/receipt', authorizeRoles(...WRITE_ROLES), rawFile, ctrl.receiptUpload);
 router.get('/:id/receipt', authorizeRoles(...READ_ROLES), ctrl.receiptDownload);
 router.delete('/:id/receipt', authorizeRoles(...WRITE_ROLES), ctrl.receiptRemove);
+router.post('/:id/approve', authorizeRoles(...MANAGE_ROLES), ctrl.approve);
+router.post('/:id/reject', authorizeRoles(...MANAGE_ROLES), ctrl.reject);
 router.post('/:id/cancel', authorizeRoles(...MANAGE_ROLES), ctrl.cancel);
 
 module.exports = router;
