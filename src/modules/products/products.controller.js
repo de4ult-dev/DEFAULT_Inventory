@@ -166,18 +166,105 @@ async function getOne(req, res, next) {
     await loadLowStock();
     const p = await Product.findById(req.params.id).lean();
     if (!p) return fail(res, 404, 'Product not found.');
-    res.json({ success: true, data: toDto(p) });
+    const data = toDto(p);
+    // The detail frame's "Stock by location" panel: what sits in each warehouse, plus the total.
+    data.stockByWarehouse = await stockByWarehouse(p._id);
+    res.json({ success: true, data });
   } catch (e) { next(e); }
 }
 
-// GET /api/products/:id/ledger
+// Which stock movements each of the detail page's tabs shows.
+const LEDGER_KINDS = {
+  movement: null,
+  sales: ['INVOICE', 'RETURN'],
+  purchases: ['PURCHASE', 'PURCHASE_RETURN', 'CONTAINER'],
+};
+
+// GET /api/products/:id/ledger?from=&to=&limit=&kind=movement|sales|purchases
+// Each row carries the warehouse name, who did it, and the balance it left behind.
 async function ledger(req, res, next) {
   try {
     if (!validId(req.params.id)) return fail(res, 400, 'Invalid product id.');
-    const { from, to, limit } = req.query;
-    const data = await getProductStockLedger(req.params.id, { from, to, limit });
-    res.json({ success: true, data });
+    const { from, to, limit, kind } = req.query;
+    const wanted = String(kind || 'movement').toLowerCase();
+    if (!(wanted in LEDGER_KINDS)) return fail(res, 400, 'kind must be movement, sales or purchases.');
+    const data = await getProductStockLedger(req.params.id, { from, to, limit, referenceTypes: LEDGER_KINDS[wanted] });
+    // The balance column is the stock after that move, so it is worked out over every move, then the tab's rows
+    // keep their own balance.
+    const all = wanted === 'movement' ? data : await getProductStockLedger(req.params.id, { from, to, limit: 5000 });
+    const allRows = await decorateMoves(all.moves);
+    const balanceOf = new Map(allRows.map((r) => [String(r._id), r.balance]));
+    const rows = wanted === 'movement'
+      ? allRows
+      : (await decorateMoves(data.moves)).map((r) => ({ ...r, balance: balanceOf.get(String(r._id)) ?? r.balance }));
+    res.json({ success: true, data: { ...data, moves: rows, kind: wanted } });
   } catch (e) { next(e); }
+}
+
+// Adds the warehouse and user names, and replays the moves oldest first so each row shows the balance after it.
+async function decorateMoves(moves) {
+  if (!moves.length) return [];
+  const Warehouse = require('../warehouses/warehouse');
+  const User = require('../users/user');
+  const whIds = [...new Set(moves.map((m) => m.warehouseId).filter(Boolean).map(String))];
+  const userIds = [...new Set(moves.map((m) => m.performedBy).filter(Boolean).map(String))];
+  const [whs, users] = await Promise.all([
+    Warehouse.find({ _id: { $in: whIds } }).select('name').lean(),
+    User.find({ _id: { $in: userIds } }).select('fullName name').lean(),
+  ]);
+  const whName = new Map(whs.map((w) => [String(w._id), w.name]));
+  // A move in the main warehouse is stored without a warehouse id, so it is labelled with the main one.
+  const mainWh = await Warehouse.findOne({ isDefault: true }).select('name').lean();
+  const mainName = mainWh ? mainWh.name : '';
+  const userName = new Map(users.map((u) => [String(u._id), u.fullName || u.name || '']));
+  const running = { AVAILABLE: 0, DAMAGED: 0 };
+  const out = [];
+  for (const m of [...moves].reverse()) {
+    const bucket = m.stockBucket === 'DAMAGED' ? 'DAMAGED' : 'AVAILABLE';
+    running[bucket] += m.direction === 'IN' ? m.quantity : -m.quantity;
+    out.push({
+      ...m,
+      warehouseName: m.warehouseId ? (whName.get(String(m.warehouseId)) || '') : mainName,
+      userName: userName.get(String(m.performedBy)) || '',
+      balance: Math.round(running[bucket] * 1000000) / 1000000,
+    });
+  }
+  return out.reverse();
+}
+
+// Available and damaged per warehouse for one product, as the detail page's location panel shows them.
+// The main warehouse keeps no row of its own: it holds whatever the other warehouses do not.
+async function stockByWarehouse(productId) {
+  const WarehouseStock = require('../warehouses/warehouseStock');
+  const Warehouse = require('../warehouses/warehouse');
+  const p = await Product.findById(productId).lean();
+  const [rows, whs] = await Promise.all([
+    WarehouseStock.find({ productId }).lean(),
+    Warehouse.find({}).select('name isDefault').lean(),
+  ]);
+  const names = new Map(whs.map((w) => [String(w._id), w]));
+  const out = rows.map((r) => ({
+    warehouseId: String(r.warehouseId),
+    name: (names.get(String(r.warehouseId)) || {}).name || '',
+    available: r.available || 0,
+    damaged: r.damaged || 0,
+  })).filter((r) => r.available || r.damaged);
+  const main = whs.find((w) => w.isDefault);
+  if (main) {
+    const othersAvail = out.reduce((s, r) => s + r.available, 0);
+    const othersDamaged = out.reduce((s, r) => s + r.damaged, 0);
+    out.push({
+      warehouseId: String(main._id), name: main.name,
+      available: Math.round(((p?.stock?.available || 0) - othersAvail) * 1000000) / 1000000,
+      damaged: Math.round(((p?.stock?.damaged || 0) - othersDamaged) * 1000000) / 1000000,
+    });
+  }
+  out.sort((a, b) => b.available - a.available);
+  return {
+    warehouses: out,
+    totalAvailable: Math.round(out.reduce((s, r) => s + r.available, 0) * 1000000) / 1000000,
+    totalDamaged: Math.round(out.reduce((s, r) => s + r.damaged, 0) * 1000000) / 1000000,
+  };
 }
 
 // What the audit log keeps of a product: enough to read the row and see what changed, no stock levels.

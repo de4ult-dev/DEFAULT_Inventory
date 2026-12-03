@@ -392,7 +392,7 @@ async function reclassifyDamagedStock({
  */
 async function getProductStockLedger(
     productId,
-    { from = null, to = null, stockBucket = null, limit = 200 } = {}
+    { from = null, to = null, stockBucket = null, referenceTypes = null, limit = 200 } = {}
 ) {
     const product = await Product.findById(productId).lean();
     if (!product) {
@@ -404,6 +404,9 @@ async function getProductStockLedger(
     const query = { productId: product._id };
     if (stockBucket && ['AVAILABLE', 'DAMAGED'].includes(stockBucket)) {
         query.stockBucket = stockBucket;
+    }
+    if (Array.isArray(referenceTypes) && referenceTypes.length) {
+        query.referenceType = { $in: referenceTypes };
     }
     if (from || to) {
         query.date = {};
