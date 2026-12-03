@@ -255,16 +255,22 @@ const intents = [
         ],
         async run(ctx) {
             const Product = getModel('../inventory/product', 'Product');
+            const { blockedWarehouses, scopedStock } = require('./chat.access');
             const m = ctx.normalized.match(/(\d+)/);
             const threshold = m ? Number(m[1]) : 5;
-            const products = await Product.find({
-                ...buildScopeFilter(ctx.tenant),
-                isActive: true,
-                'stock.available': { $lte: threshold },
-            })
-                .select('name sku stock')
-                .limit(50)
-                .lean();
+            // a user who may not see some warehouses is answered from the stock they may see
+            const products = blockedWarehouses(ctx.tenant).length
+                ? (await scopedStock(ctx.tenant, await Product.find({ ...buildScopeFilter(ctx.tenant), isActive: true }).select('name sku stock').lean()))
+                    .filter((p) => (p.stock?.available ?? 0) <= threshold)
+                    .slice(0, 50)
+                : await Product.find({
+                    ...buildScopeFilter(ctx.tenant),
+                    isActive: true,
+                    'stock.available': { $lte: threshold },
+                })
+                    .select('name sku stock')
+                    .limit(50)
+                    .lean();
             const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
             const sold = await soldQuantities(await invoiceIdsSince(ctx.tenant, since));
             const soldBy = new Map(sold.map((s) => [String(s._id), s.qty]));

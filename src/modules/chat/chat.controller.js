@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
-const { handleMessage, examplesFor } = require('./chat.service');
+const { handleMessage, examplesFor, intentAllows } = require('./chat.service');
+const { assertChatUser } = require('./chat.access');
 const ChatConversation = require('./chatConversation');
 const { assertAiAccess, newPromptId, auditAiCall } = require('../../shared/utils/aiAccess');
 
@@ -7,8 +8,23 @@ const fail = (res, code, message) => res.status(code).json({ success: false, mes
 const validId = (id) => mongoose.Types.ObjectId.isValid(id);
 const langOf = (v) => (String(v || '').toLowerCase() === 'ar' ? 'ar' : 'en');
 
-function toDto(c) {
-  const messages = (c.messages || []).map((m) => ({ role: m.role, text: m.text, intent: m.intent || null, at: m.at }));
+// A saved answer is shown only while the reader's role could still ask for it: a conversation kept from a
+// manager's day is not a way for a viewer to read the same numbers.
+function visibleMessages(c, role) {
+  const out = [];
+  for (const m of c.messages || []) {
+    if (m.role === 'assistant' && m.intent && !intentAllows(m.intent, role)) {
+      // drop the answer and the question it answered
+      if (out.length && out[out.length - 1].role === 'user') out.pop();
+      continue;
+    }
+    out.push({ role: m.role, text: m.text, intent: m.intent || null, at: m.at });
+  }
+  return out;
+}
+
+function toDto(c, role) {
+  const messages = visibleMessages(c, role);
   return {
     id: String(c._id),
     title: c.title || (messages.length ? messages[0].text : ''),
@@ -20,7 +36,8 @@ function toDto(c) {
 
 async function ask(req, res, next) {
     try {
-        // The assistant only answers users an admin has switched it on for.
+        // Company staff only, then the per-user switch.
+        assertChatUser(req.user);
         assertAiAccess(req.user, 'READ');
         const message = String((req.body && req.body.message) || '').trim();
         if (!message) {
@@ -36,6 +53,8 @@ async function ask(req, res, next) {
             role: req.user.role,
             companyId: req.user.companyId,
             customerId: req.user.customerId,
+            // the stored user, so the blocked warehouses are read from the account and never from the body
+            user: req.user,
         };
 
         const result = await handleMessage(message, tenant);
@@ -67,9 +86,11 @@ async function ask(req, res, next) {
 // GET /api/chat/conversations  (the saved conversations of the signed-in user, newest first)
 async function conversations(req, res, next) {
     try {
+        assertChatUser(req.user);
         assertAiAccess(req.user, 'READ');
         const rows = await ChatConversation.find({ userId: req.user._id }).sort({ lastAt: -1 }).limit(50).lean();
-        res.json({ success: true, total: rows.length, data: rows.map(toDto) });
+        const data = rows.map((c) => toDto(c, req.user.role));
+        res.json({ success: true, total: data.length, data });
     } catch (err) {
         if (err && err.statusCode === 403) return fail(res, 403, err.message);
         return next(err);
@@ -79,11 +100,12 @@ async function conversations(req, res, next) {
 // GET /api/chat/conversations/:id  (only the owner's own conversation)
 async function conversationOne(req, res, next) {
     try {
+        assertChatUser(req.user);
         assertAiAccess(req.user, 'READ');
         if (!validId(req.params.id)) return fail(res, 400, 'Invalid conversation id.');
         const c = await ChatConversation.findOne({ _id: req.params.id, userId: req.user._id }).lean();
         if (!c) return fail(res, 404, 'Conversation not found.');
-        res.json({ success: true, data: toDto(c) });
+        res.json({ success: true, data: toDto(c, req.user.role) });
     } catch (err) {
         if (err && err.statusCode === 403) return fail(res, 403, err.message);
         return next(err);
@@ -93,6 +115,7 @@ async function conversationOne(req, res, next) {
 // DELETE /api/chat/conversations/:id  (only the owner's own conversation)
 async function conversationRemove(req, res, next) {
     try {
+        assertChatUser(req.user);
         assertAiAccess(req.user, 'READ');
         if (!validId(req.params.id)) return fail(res, 400, 'Invalid conversation id.');
         const c = await ChatConversation.findOneAndDelete({ _id: req.params.id, userId: req.user._id });
@@ -107,6 +130,7 @@ async function conversationRemove(req, res, next) {
 // GET /api/chat/suggestions?lang=ar|en  (the questions this role may actually ask)
 async function suggestions(req, res, next) {
     try {
+        assertChatUser(req.user);
         assertAiAccess(req.user, 'READ');
         const lang = langOf(req.query.lang);
         res.json({ success: true, lang, data: examplesFor(req.user.role, lang) });

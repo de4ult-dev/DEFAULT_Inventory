@@ -1,6 +1,7 @@
 const Product = require('../inventory/product');
 const { embedQuery, rankBySimilarity } = require('../../shared/services/embedding.service');
 const { normalize, expandQuery, looseRegexSource, unitRegex } = require('./chat.dictionary');
+const { blockedWarehouses, scopedStock } = require('./chat.access');
 
 // How much better the best semantic match must be than the second one to answer directly
 const CONFIDENT_GAP = Number(process.env.EMBED_CONFIDENT_GAP ?? 0.04);
@@ -64,6 +65,12 @@ async function runProductFind(tenant, extra) {
 // Order: 1) dictionary-expanded regex (Arabic and English words together)
 //        2) semantic search on stored embeddings as the fallback
 async function findProducts(text, tenant) {
+    const found = await findProductsUnscoped(text, tenant);
+    if (!found.products || !found.products.length) return found;
+    return { ...found, products: await scopedStock(tenant, found.products) };
+}
+
+async function findProductsUnscoped(text, tenant) {
     const query = cleanQuery(text, PRODUCT_STOP);
     if (!query) return { query: '', products: [], via: 'none' };
 
@@ -156,15 +163,21 @@ const intents = [
         async run(ctx) {
             const m = ctx.normalized.match(/(\d+)/);
             const threshold = m ? Number(m[1]) : 5;
-            const products = await Product.find({
-                ...buildScopeFilter(ctx.tenant),
-                isActive: true,
-                'stock.available': { $lte: threshold },
-            })
-                .select('name sku stock')
-                .sort({ 'stock.available': 1 })
-                .limit(15)
-                .lean();
+            // A user who may not see some warehouses is answered from the stock they may see, not the company total.
+            const products = blockedWarehouses(ctx.tenant).length
+                ? (await scopedStock(ctx.tenant, await Product.find({ ...buildScopeFilter(ctx.tenant), isActive: true }).select('name sku stock').lean()))
+                    .filter((p) => (p.stock?.available ?? 0) <= threshold)
+                    .sort((a, b) => (a.stock?.available ?? 0) - (b.stock?.available ?? 0))
+                    .slice(0, 15)
+                : await Product.find({
+                    ...buildScopeFilter(ctx.tenant),
+                    isActive: true,
+                    'stock.available': { $lte: threshold },
+                })
+                    .select('name sku stock')
+                    .sort({ 'stock.available': 1 })
+                    .limit(15)
+                    .lean();
             return { threshold, products };
         },
         reply(data, lang) {

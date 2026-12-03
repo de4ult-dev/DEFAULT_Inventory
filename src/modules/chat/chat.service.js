@@ -74,4 +74,10 @@ async function handleMessage(text, tenant) {
     }
 }
 
-module.exports = { handleMessage, examplesFor };
+// May this role ask this intent? Used when an old saved conversation is read back after a role change.
+function intentAllows(intentId, role) {
+    const found = intents.find((i) => i.id === intentId);
+    return !found || found.roles.includes(role);
+}
+
+module.exports = { handleMessage, examplesFor, intentAllows };

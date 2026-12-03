@@ -198,6 +198,13 @@ const intents = [
         ],
         async run(ctx) {
             const Product = getModel('../inventory/product', 'Product');
+            const { blockedWarehouses, scopedStock } = require('./chat.access');
+            if (blockedWarehouses(ctx.tenant).length) {
+                // answer from the stock this user may see
+                const all = await scopedStock(ctx.tenant, await Product.find({ ...buildScopeFilter(ctx.tenant), isActive: true }).select('name sku stock').lean());
+                const empty = all.filter((p) => (p.stock?.available ?? 0) <= 0).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+                return { products: empty.slice(0, 20), total: empty.length };
+            }
             const filter = { ...buildScopeFilter(ctx.tenant), isActive: true, 'stock.available': { $lte: 0 } };
             const [products, total] = await Promise.all([
                 Product.find(filter).select('name sku').sort({ name: 1 }).limit(20).lean(),
