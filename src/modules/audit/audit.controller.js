@@ -52,8 +52,10 @@ function moneyOf(a) {
     if (a.amount !== null && a.amount !== undefined && a.currency) return { amount: a.amount, currency: a.currency };
     const src = a.after && typeof a.after === 'object' ? a.after : a.before;
     if (!src || typeof src !== 'object') return { amount: null, currency: null };
+    let sawZero = false;
     for (const k of ['totalAmount', 'amount', 'paidAmount', 'goodsAmount', 'paid', 'totals', 'total']) {
         const v = src[k];
+        if (typeof v === 'number' && v === 0) sawZero = true;
         if (typeof v === 'number' && Number.isFinite(v) && v !== 0) {
             const cur = ['currency', 'paidCurrency'].map((c) => src[c]).find((c) => c === 'USD' || c === 'Kz') || null;
             return { amount: v, currency: cur };
@@ -66,7 +68,7 @@ function moneyOf(a) {
             continue;
         }
     }
-    return { amount: null, currency: null };
+    return sawZero ? { amount: 0, currency: null } : { amount: null, currency: null };
 }
 
 function partyOf(a) {
@@ -75,7 +77,8 @@ function partyOf(a) {
     if (!src || typeof src !== 'object') return '';
     for (const k of ['supplierName', 'supplierNameSnapshot', 'customerName', 'customerNameSnapshot', 'cashboxName', 'warehouseName', 'name', 'fullName']) {
         const v = src[k];
-        if (typeof v === 'string' && v.trim()) return v.trim();
+        // never a raw id in the Party column
+        if (typeof v === 'string' && v.trim() && !/^[0-9a-f]{24}$/i.test(v.trim())) return v.trim();
     }
     return '';
 }
@@ -91,7 +94,8 @@ function toDto(a) {
         type: typeLabel(a.entityType),
         typeAr: typeLabelAr(a.entityType),
         action: a.action,
-        reference: a.entityNumber || '',
+        // A reference that is really a raw id (an entry written without a document number) is not shown as one.
+        reference: /^[0-9a-f]{24}$/i.test(String(a.entityNumber || '').trim()) ? '' : (a.entityNumber || ''),
         party: partyOf(a),
         amount: money.amount,
         currency: money.currency,

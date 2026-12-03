@@ -144,15 +144,17 @@ const auditLog = async function exportAuditLog(req, res, next) {
           { key: 'type', label: L('type'), weight: 2 },
           { key: 'ref', label: L('reference'), weight: 2 },
           { key: 'party', label: L('party'), weight: 3 },
-          { key: 'amount', label: L('amount'), weight: 2, align: 'end', kind: 'money' },
+          { key: 'amount', label: L('amount'), weight: 2, align: 'end' },
           { key: 'user', label: L('user'), weight: 2 },
         ],
         rows: rows.map((r) => ({
           date: r.timestamp ? new Date(r.timestamp).toISOString().slice(0, 16).replace('T', ' ') : '',
           type: lang === 'ar' ? r.typeAr : r.type,
           ref: r.reference || '',
-          party: r.party || '',
-          amount: r.currency ? money(r.amount, r.currency) : { usd: 0, kz: 0 },
+          // A raw id is never printed in the Party column.
+          party: /^[0-9a-f]{24}$/i.test(String(r.party || '').trim()) ? '' : (r.party || ''),
+          // One column, the currency written with the amount, exactly like the page. Nothing is converted or summed.
+          amount: r.amount === null || r.amount === undefined ? L('none') : `${num(r.amount)} ${r.currency || ''}`.trim(),
           user: r.userName || '',
         })),
       }],

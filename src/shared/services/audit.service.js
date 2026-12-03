@@ -13,7 +13,8 @@ function pickParty(src) {
   if (!src || typeof src !== 'object') return '';
   for (const k of PARTY_KEYS) {
     const v = src[k];
-    if (typeof v === 'string' && v.trim()) return v.trim();
+    // never a raw id in the Party column
+    if (typeof v === 'string' && v.trim() && !/^[0-9a-f]{24}$/i.test(v.trim())) return v.trim();
   }
   return '';
 }
