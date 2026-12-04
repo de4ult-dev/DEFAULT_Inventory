@@ -119,7 +119,7 @@ async function expenses(req, res, next) {
     if (r.error) return fail(res, 400, r.error);
     if (req.query.cashboxId && !validId(req.query.cashboxId)) return fail(res, 400, 'Invalid cashboxId.');
     const out = await getExpensesReport({ from: r.from || null, to: r.to || null, category: req.query.category || null, cashboxId: req.query.cashboxId || null });
-    res.json({ success: true, count: out.count, summary: out.summary, byCategory: out.byCategory, data: out.rows.map(expenseDto) });
+    res.json({ success: true, count: out.count, summary: out.summary, byCategory: out.byCategory, categories: out.categories, data: out.rows.map(expenseDto) });
   } catch (e) { next(e); }
 }
 

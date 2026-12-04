@@ -88,6 +88,11 @@ async function getExpensesReport({ from = null, to = null, category = null, cash
         };
     }
 
+    // The table's rows: one line per category, entries and both currencies, biggest activity first.
+    const categories = Object.entries(formattedCategories)
+        .map(([cat, val]) => ({ category: cat, entries: val.count, usd: val.usd, kz: val.kz }))
+        .sort((a, b) => (b.kz - a.kz) || (b.usd - a.usd) || a.category.localeCompare(b.category));
+
     return {
         count: rows.length,
         summary: {
@@ -95,6 +100,7 @@ async function getExpensesReport({ from = null, to = null, category = null, cash
             kz: kz.toDecimalPlaces(2).toNumber(),
         },
         byCategory: formattedCategories,
+        categories,
         rows,
     };
 }
