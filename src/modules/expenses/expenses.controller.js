@@ -3,7 +3,7 @@ const path = require('path');
 const mongoose = require('mongoose');
 const Expense = require('./expense');
 const User = require('../users/user');
-const { createExpense, editExpense, cancelExpense, approveExpense, rejectExpense } = require('./expenses.service');
+const { createExpense, editExpense, cancelExpense, approveExpense, rejectExpense, computeZakat } = require('./expenses.service');
 const { notifyRoles } = require('../notifications/notifications.service');
 const cats = require('./expenseCategories.service');
 const { normalizeCurrency } = require('../../shared/utils/guards');
@@ -38,6 +38,10 @@ function toDto(e) {
     periodTo: e.periodTo ? day(e.periodTo) : null,
     receipt: e.receipt && e.receipt.storedName ? { filename: e.receipt.filename, mimeType: e.receipt.mimeType, size: e.receipt.size, uploadedAt: e.receipt.uploadedAt, url: `/api/expenses/${e._id}/receipt` } : null,
     description: e.description || '',
+    // How a zakat expense was worked out; null on every other expense.
+    zakat: e.zakat && e.zakat.amount !== null && e.zakat.amount !== undefined
+      ? { method: e.zakat.method, ratePercent: e.zakat.ratePercent, baseAmount: e.zakat.baseAmount, amount: e.zakat.amount }
+      : null,
     createdByName: name(e.createdBy),
     approvedByName: name(e.approvedBy),
     cancelReason: e.cancelReason || '',
@@ -61,6 +65,17 @@ async function categoriesManage(req, res, next) {
 }
 
 const catDto = (c) => ({ code: c.code, name: c.name, defaultCurrency: c.defaultCurrency || null, isActive: c.isActive, isSystem: !!c.isSystem });
+
+// GET /api/expenses/zakat-quote?method=PERCENT&baseAmount=25000   (or method=FIXED&amount=625)
+// What the panel shows before saving: the rate in force, the base and the amount that would be filed.
+// The amount is in the base amount's own currency; nothing is converted.
+async function zakatQuote(req, res, next) {
+  try {
+    const q = req.query || {};
+    const out = await computeZakat({ method: q.method || 'PERCENT', baseAmount: q.baseAmount, amount: q.amount });
+    res.json({ success: true, data: { ...out, currency: q.currency ? normalizeCurrency(q.currency) : null } });
+  } catch (e) { next(e); }
+}
 
 // POST /api/expenses/categories  body: { name, code?, defaultCurrency? }
 async function categoryCreate(req, res, next) {
@@ -198,7 +213,10 @@ async function create(req, res, next) {
   try {
     const b = req.body || {};
     if (!validId(b.cashboxId)) return fail(res, 400, 'A valid cashboxId is required.');
-    if (!(Number(b.amount) > 0)) return fail(res, 400, 'Amount must be greater than zero.');
+    // A zakat expense takes its amount from the calculation, so the amount is optional there.
+    const zakat = b.zakat || null;
+    if (zakat && (typeof zakat !== 'object' || Array.isArray(zakat))) return fail(res, 400, 'zakat must be an object.');
+    if (!zakat && !(Number(b.amount) > 0)) return fail(res, 400, 'Amount must be greater than zero.');
     if (b.currency !== undefined && !['USD', 'Kz'].includes(normalizeCurrency(b.currency))) {
       return fail(res, 400, 'Currency must be USD or Kz.');
     }
@@ -215,6 +233,7 @@ async function create(req, res, next) {
       periodFrom: period.from,
       periodTo: period.to,
       description: b.description || '',
+      zakat,
       performedBy: req.user._id,
       userRole: req.user.role,
       date,
@@ -369,6 +388,7 @@ async function receiptRemove(req, res, next) {
 }
 
 module.exports = {
+  zakatQuote,
   categories, categoriesManage, categoryCreate, categoryUpdate, categoryStatus, summary,
   list, getOne, create, update, cancel, approve, reject, receiptUpload, receiptDownload, receiptRemove, toDto,
 };

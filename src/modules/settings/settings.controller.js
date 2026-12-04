@@ -21,6 +21,10 @@ function toDto(s, fallbackName = '') {
     },
     invoiceFooter: s.invoiceFooter || '',
     lowStockThreshold: s.lowStockThreshold,
+    // The rate the zakat panel works with. null means nobody has configured one yet, which is not the
+    // same as an explicit 0 (configured, no zakat).
+    zakatRate: Number.isFinite(s.zakatRate) ? s.zakatRate : null,
+    zakatConfigured: Number.isFinite(s.zakatRate),
     updatedAt: s.updatedAt,
   };
 }
@@ -65,6 +69,13 @@ async function update(req, res, next) {
       const n = b.lowStockThreshold;
       if (typeof n !== 'number' || !Number.isInteger(n) || n < 0 || n > 100000) return fail(res, 400, 'lowStockThreshold must be a whole number from 0 to 100000.');
       s.lowStockThreshold = n;
+    }
+    if (b.zakatRate !== undefined) {
+      const r = b.zakatRate;
+      // null clears the rate back to "not configured"; a number from 0 to 100 sets it, and 0 is kept as 0.
+      if (r === null) s.zakatRate = null;
+      else if (typeof r !== 'number' || !Number.isFinite(r) || r < 0 || r > 100) return fail(res, 400, 'zakatRate must be a number from 0 to 100, or null to clear it.');
+      else s.zakatRate = Math.round(r * 100) / 100;
     }
     s.updatedBy = req.user._id;
     await s.save();

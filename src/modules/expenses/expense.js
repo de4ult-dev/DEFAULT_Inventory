@@ -65,6 +65,17 @@ const expenseSchema = new mongoose.Schema(
     // Lump sum: one total for a period (e.g. "December rent"), no line items
     periodFrom: { type: Date, default: null },
     periodTo: { type: Date, default: null },
+    // Zakat expenses carry how they were worked out: the method, the rate in force, the base it was
+    // applied to and the amount that went in. Null on every other expense.
+    zakat: {
+      type: {
+        method: { type: String, enum: ['PERCENT', 'FIXED'] },
+        ratePercent: { type: Number, default: null },
+        baseAmount: { type: Number, default: null },
+        amount: { type: Number, default: null },
+      },
+      default: null,
+    },
     receipt: {
       type: {
         filename: String,

@@ -19,6 +19,8 @@ router.post('/categories', authorizeRoles(...MANAGE_ROLES), ctrl.categoryCreate)
 router.put('/categories/:code', authorizeRoles(...MANAGE_ROLES), ctrl.categoryUpdate);
 router.patch('/categories/:code/status', authorizeRoles(...MANAGE_ROLES), ctrl.categoryStatus);
 router.get('/summary', authorizeRoles(...READ_ROLES), ctrl.summary);
+// The zakat panel's preview. Read-only, same roles as the rest of the expense screens.
+router.get('/zakat-quote', authorizeRoles(...READ_ROLES), ctrl.zakatQuote);
 router.get('/', authorizeRoles(...READ_ROLES), ctrl.list);
 router.get('/:id', authorizeRoles(...READ_ROLES), ctrl.getOne);
 router.post('/', authorizeRoles(...WRITE_ROLES), ctrl.create);

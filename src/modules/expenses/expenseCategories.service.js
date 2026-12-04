@@ -24,6 +24,18 @@ async function ensureDefaults() {
   }
 }
 
+// The zakat panel files its expense under ZAKAT. Databases created before this patch already have
+// their category list, so the code is added the first time a zakat expense is recorded.
+async function ensureZakatCategory() {
+  // Defaults first: creating ZAKAT on an empty list would otherwise stop the defaults from seeding.
+  await ensureDefaults();
+  await ExpenseCategory.updateOne(
+    { code: 'ZAKAT' },
+    { $setOnInsert: { code: 'ZAKAT', name: 'Zakat', isSystem: true, isActive: true } },
+    { upsert: true }
+  );
+}
+
 async function listCategories({ includeInactive = false } = {}) {
   await ensureDefaults();
   const rows = await ExpenseCategory.find(includeInactive ? {} : { isActive: true }).sort({ isSystem: -1, name: 1 }).lean();
@@ -86,4 +98,5 @@ async function setCategoryActive(code, isActive, { performedBy = null } = {}) {
   return doc;
 }
 
-module.exports = { DEFAULTS, ensureDefaults, listCategories, assertActiveCategory, createCategory, updateCategory, setCategoryActive };
+module.exports = {
+  ensureZakatCategory, DEFAULTS, ensureDefaults, listCategories, assertActiveCategory, createCategory, updateCategory, setCategoryActive };

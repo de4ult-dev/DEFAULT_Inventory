@@ -21,6 +21,7 @@ const RULES = [
   [/^Invalid (to |from )?date|^Invalid (from|to)\.?$/i, 'INVALID_DATE'],
   [/greater than zero/i, 'AMOUNT_MUST_BE_POSITIVE'],
   [/must be USD or Kz|invalid .*currency/i, 'INVALID_CURRENCY'],
+  [/zakat rate is not configured/i, 'ZAKAT_RATE_NOT_SET'],
   [/ not found\.?$|^not found/i, 'NOT_FOUND'],
 ];
 const BY_STATUS = { 400: 'BAD_REQUEST', 401: 'UNAUTHORIZED', 403: 'FORBIDDEN', 404: 'NOT_FOUND', 409: 'CONFLICT', 410: 'GONE', 413: 'TOO_LARGE', 429: 'TOO_MANY_REQUESTS' };

@@ -7,7 +7,8 @@ const { toDecimal } = require('../../shared/utils/money');
 const { assertValidCurrency } = require('../../shared/utils/guards');
 const { getNextSequence } = require('../../shared/services/sequence.service');
 const { logAudit } = require('../../shared/services/audit.service');
-const { assertActiveCategory } = require('./expenseCategories.service');
+const { assertActiveCategory, ensureZakatCategory } = require('./expenseCategories.service');
+const { getSettings } = require('../settings/settings.service');
 
 const ALLOWED_CATEGORIES = [
     'RENT',
@@ -64,6 +65,38 @@ function getCashboxBalanceByCurrency(cashbox, currency) {
  * Enforces active cashbox, sufficient cashbox balance, manager approval when required,
  * and manual FX rate for cross-currency payouts.
  */
+// Zakat: the SUPER_ADMIN sets one percentage (settings.zakatRate); the panel applies it to a base
+// amount the user types, or takes a fixed amount instead. The result is an expense in one currency,
+// never converted.
+async function computeZakat({ method = 'PERCENT', baseAmount = null, amount = null } = {}) {
+    const err = (message) => Object.assign(new Error(message), { statusCode: 400 });
+    const mode = String(method || 'PERCENT').toUpperCase();
+    if (!['PERCENT', 'FIXED'].includes(mode)) throw err('method must be PERCENT or FIXED.');
+
+    const settings = await getSettings();
+    // null means no rate has been configured. That is a configuration gap, not a reason to assume one.
+    const ratePercent = Number.isFinite(settings.zakatRate) ? settings.zakatRate : null;
+
+    if (mode === 'FIXED') {
+        const fixed = toDecimal(amount === null || amount === undefined ? 0 : amount);
+        if (fixed.lte(0)) throw err('A fixed zakat amount must be greater than zero.');
+        return { method: 'FIXED', ratePercent, baseAmount: null, amount: fixed.toDecimalPlaces(2).toNumber() };
+    }
+
+    if (ratePercent === null) {
+        throw Object.assign(
+            new Error('The zakat rate is not configured. A SUPER_ADMIN sets the percentage in settings first.'),
+            { statusCode: 409, code: 'ZAKAT_RATE_NOT_SET' }
+        );
+    }
+    if (ratePercent <= 0) throw err('The zakat rate is 0, so a percentage of the base works out to nothing. Set a rate above zero or use a fixed amount.');
+    const base = toDecimal(baseAmount === null || baseAmount === undefined ? 0 : baseAmount);
+    if (base.lte(0)) throw err('The base amount must be greater than zero.');
+    const due = base.times(ratePercent).div(100).toDecimalPlaces(2).toNumber();
+    if (!(due > 0)) throw err('The zakat amount works out to zero. Check the base amount and the rate.');
+    return { method: 'PERCENT', ratePercent, baseAmount: base.toDecimalPlaces(2).toNumber(), amount: due };
+}
+
 async function createExpense({
     category = 'OTHER',
     amount,
@@ -82,7 +115,16 @@ async function createExpense({
     periodTo = null,
     performedBy = null,
     date = new Date(),
+    zakat = null,
 }) {
+    // A zakat expense takes its amount from the calculation, and files itself under ZAKAT.
+    const zakatInfo = zakat ? await computeZakat(zakat) : null;
+    if (zakatInfo) {
+        await ensureZakatCategory();
+        category = 'ZAKAT';
+        amount = zakatInfo.amount;
+    }
+
     const normalizedCategory = (await assertActiveCategory(category)).code;
 
     const amountDec = toDecimal(amount);
@@ -132,7 +174,7 @@ async function createExpense({
             const [pendingDoc] = await Expense.create([{
                 number: pendingNumber, category: normalizedCategory, status: 'PENDING', amount: cleanAmount, currency: expCurrency,
                 cashboxId: cashbox._id, cashboxNameSnapshot: cashbox.name, paidAmount: conv.convertedAmount, paidCurrency: cashbox.currency,
-                exchangeRate: conv.rateUsed, isLumpSum: Boolean(isLumpSum), periodFrom: periodFrom || null, periodTo: periodTo || null,
+                exchangeRate: conv.rateUsed, isLumpSum: Boolean(isLumpSum), periodFrom: periodFrom || null, periodTo: periodTo || null, zakat: zakatInfo,
                 approvedBy: null, description, date, createdBy: performedBy,
             }], { session });
             await logAudit({
@@ -187,6 +229,7 @@ async function createExpense({
                     isLumpSum: Boolean(isLumpSum),
                     periodFrom: periodFrom || null,
                     periodTo: periodTo || null,
+                    zakat: zakatInfo,
                     approvedBy: hasManagerApproval({ userRole }) ? performedBy : null,
                     description,
                     date,
@@ -556,6 +599,7 @@ async function rejectExpense({ expenseId, reason = '', userRole = null, performe
 
 module.exports = {
     ALLOWED_CATEGORIES,
+    computeZakat,
     approveExpense,
     rejectExpense,
     needsManagerApproval,

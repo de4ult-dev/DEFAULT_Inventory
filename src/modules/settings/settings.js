@@ -18,6 +18,9 @@ const settingsSchema = new mongoose.Schema(
     invoiceFooter: { type: String, trim: true, default: '' },
     // Products at or below this many units show as low stock.
     lowStockThreshold: { type: Number, default: 5, min: 0, max: 100000 },
+    // Zakat: a percentage of profit the SUPER_ADMIN decides. It starts unset (null), so no percentage
+    // is ever applied before someone configures one. An explicit 0 means "configured, no zakat".
+    zakatRate: { type: Number, default: null, min: 0, max: 100 },
     updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   },
   { timestamps: true }
