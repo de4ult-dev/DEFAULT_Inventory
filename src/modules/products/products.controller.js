@@ -395,6 +395,23 @@ async function update(req, res, next) {
       if (min !== null && (Number.isNaN(min) || min < 0)) return fail(res, 400, 'Minimum stock must be a non-negative number.');
       p.minStock = min;
     }
+    // The edit form's Status field saves with the rest of the changes.
+    if (b.isActive !== undefined || b.status !== undefined) {
+      const want = typeof b.isActive === 'boolean' ? b.isActive : String(b.status || '').toLowerCase() === 'active';
+      if (typeof b.isActive !== 'boolean' && !['active', 'inactive'].includes(String(b.status || '').toLowerCase())) {
+        return fail(res, 400, 'status must be Active or Inactive.');
+      }
+      p.isActive = want;
+    }
+    // The currency the prices are kept in. It can only change while the product has no stock history,
+    // because every movement already recorded was valued in the old one.
+    if (b.currency !== undefined && b.currency !== p.currency) {
+      const want = String(b.currency || '').trim();
+      if (!['USD', 'Kz'].includes(want)) return fail(res, 400, 'currency must be USD or Kz.');
+      const moves = await StockMove.countDocuments({ productId: p._id });
+      if (moves > 0) return fail(res, 409, `The currency of ${p.sku} cannot change because it already has stock movements. Create a new product instead.`);
+      p.currency = want;
+    }
 
     const src = b.prices || {};
     const map = { cash: src.cash ?? b.price, credit: src.credit, wholesale: src.wholesale };
