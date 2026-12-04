@@ -67,6 +67,12 @@ describe('transfers: complete and cancel', () => {
     assert.equal(await stock(), 17);
     assert.equal(await bal(), 18); // 3 x 6 (credit price)
   });
+  it('the completed row is listed under the completed filter', async () => {
+    const r = await api(admin).get('/api/transfers?status=completed');
+    assert.equal(r.body.total, 1);
+    assert.equal(r.body.data[0].ref, t.ref);
+    assert.equal(r.body.data[0].status, 'Completed');
+  });
   it('completing the same transfer twice is refused (no double invoice)', async () => {
     const r = await api(admin).post(`/api/transfers/${t.id}/complete`).send({});
     assert.ok(r.status >= 400 && r.status < 500, `status ${r.status}`);
@@ -80,6 +86,12 @@ describe('transfers: complete and cancel', () => {
     assert.equal(r.body.data.status, 'Cancelled');
     assert.equal(await stock(), 20);
     assert.equal(await bal(), 0);
+  });
+  it('the cancelled row is listed under the cancelled filter', async () => {
+    const r = await api(admin).get('/api/transfers?status=cancelled');
+    assert.equal(r.body.total, 1);
+    assert.equal(r.body.data[0].ref, t.ref);
+    assert.equal(r.body.data[0].status, 'Cancelled');
   });
   it('cancelling a Pending transfer just closes it', async () => {
     const p = (await api(sales).post('/api/transfers').send(body())).body.data;
