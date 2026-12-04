@@ -12,6 +12,8 @@ router.use(authMiddleware);
 router.get('/', ctrl.list);
 router.post('/', authorizeRoles(...MANAGE_ROLES), ctrl.create);
 router.post('/transfer', authorizeRoles(...MONEY_ROLES), ctrl.transfer);
+// A manual correction to a cashbox balance: SUPER_ADMIN and MANAGER only, reason required.
+router.post('/:id/adjustments', authorizeRoles(...MANAGE_ROLES), ctrl.adjust);
 // transfers list, detail and cancel (before '/:id')
 router.get('/transfers', authorizeRoles(...LEDGER_ROLES), ctrl.transfers);
 router.get('/transfers/:number', authorizeRoles(...LEDGER_ROLES), ctrl.transferOne);

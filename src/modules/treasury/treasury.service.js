@@ -126,6 +126,40 @@ async function recordCashMovement(
 }
 
 /**
+ * A manual correction to a cashbox: counted cash that differs from the ledger, a bank charge, a
+ * rounding fix. This is the one movement with no document behind it, so it always carries a
+ * reason, its own ADJ number, and it is written to the audit log like every other money change.
+ */
+async function adjustCashbox({ cashboxId, direction, amount, reason, notes = '', performedBy = null, date = new Date() }) {
+  const cleanReason = String(reason || '').trim();
+  if (cleanReason.length < 3) throw httpErr(400, 'A reason is required for a manual cashbox adjustment.');
+  const dir = String(direction || '').toUpperCase();
+  if (!['IN', 'OUT'].includes(dir)) throw httpErr(400, 'Direction must be IN or OUT.');
+
+  return runInTransaction(async (session) => {
+    const cashbox = await Cashbox.findById(cashboxId).session(session);
+    if (!cashbox) throw httpErr(404, 'Cashbox not found.');
+    const number = await getNextSequence('cashbox-adjustment', 'ADJ', session);
+    const cleanNotes = String(notes || '').trim();
+    const out = await recordCashMovement({
+      cashboxId,
+      direction: dir,
+      amount,
+      currency: cashbox.currency,
+      category: 'MANUAL_ADJUSTMENT',
+      referenceType: 'ADJUSTMENT',
+      referenceId: cashbox._id,
+      referenceNumber: number,
+      description: cleanNotes ? `${cleanReason} — ${cleanNotes}` : cleanReason,
+      reason: cleanReason,
+      performedBy,
+      date,
+    }, session);
+    return { cashbox: out.cashbox, cashMove: out.cashMove, number };
+  });
+}
+
+/**
  * Transfers funds between two cashboxes of the SAME currency (no auto-conversion).
  */
 async function transferBetweenCashboxes({
@@ -498,6 +532,7 @@ module.exports = {
   listTransfers,
   cancelCashboxTransfer,
   recordCashMovement,
+  adjustCashbox,
   transferBetweenCashboxes,
   reverseCashMovement,
   getCashboxLedger,

@@ -2,7 +2,7 @@ const mongoose = require('mongoose');
 const Cashbox = require('./cashbox');
 const CashMove = require('./cashMove');
 const User = require('../users/user');
-const { recordCashMovement, transferBetweenCashboxes, getCashboxMovements, transferView, listTransfers, cancelCashboxTransfer } = require('./treasury.service');
+const { recordCashMovement, adjustCashbox, transferBetweenCashboxes, getCashboxMovements, transferView, listTransfers, cancelCashboxTransfer } = require('./treasury.service');
 const { runInTransaction } = require('../../shared/utils/transaction');
 const { toDecimal, addMoney } = require('../../shared/utils/money');
 const { normalizeCurrency } = require('../../shared/utils/guards');
@@ -248,4 +248,31 @@ async function cancelTransfer(req, res, next) {
   } catch (e) { next(e); }
 }
 
-module.exports = { list, getOne, create, update, setStatus, movements, movementDetail, transfer, transfers, transferOne, cancelTransfer };
+// POST /api/cashboxes/:id/adjustments  { direction: 'IN'|'OUT', amount, reason, notes?, date? }
+// A manual correction, the only cash movement with no document behind it, so the reason is required.
+async function adjust(req, res, next) {
+  try {
+    if (!validId(req.params.id)) return fail(res, 400, 'Invalid cashbox id.');
+    const b = req.body || {};
+    const direction = String(b.direction || '').toUpperCase();
+    if (!['IN', 'OUT'].includes(direction)) return fail(res, 400, 'Direction must be IN or OUT.');
+    if (!(Number(b.amount) > 0)) return fail(res, 400, 'Amount must be greater than zero.');
+    if (String(b.reason || '').trim().length < 3) return fail(res, 400, 'A reason is required for a manual cashbox adjustment.');
+    const date = b.date && !isNaN(new Date(b.date)) ? new Date(b.date) : new Date();
+    const out = await adjustCashbox({
+      cashboxId: req.params.id,
+      direction,
+      amount: b.amount,
+      reason: b.reason,
+      notes: b.notes || '',
+      performedBy: req.user._id,
+      date,
+    });
+    res.status(201).json({
+      success: true,
+      data: { number: out.number, cashbox: boxDto(out.cashbox), movement: moveDto(out.cashMove) },
+    });
+  } catch (e) { next(e); }
+}
+
+module.exports = { list, getOne, create, update, setStatus, movements, movementDetail, adjust, transfer, transfers, transferOne, cancelTransfer };
