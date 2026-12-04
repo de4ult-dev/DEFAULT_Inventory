@@ -53,9 +53,16 @@ async function sales(req, res, next) {
     if (r.error) return fail(res, 400, r.error);
     const { customerId, status } = req.query;
     if (customerId && !validId(customerId)) return fail(res, 400, 'Invalid customerId.');
+    const groupBy = String(req.query.groupBy || '').toLowerCase() === 'day' ? 'day' : 'month';
+    const customerType = String(req.query.customerType || '').toUpperCase();
     const q = {};
     if (r.from || r.to) { q.date = {}; if (r.from) q.date.$gte = r.from; if (r.to) q.date.$lte = r.to; }
     if (customerId) q.customerId = customerId;
+    // The form's customer type filter: the invoices of the customers of that type only.
+    if (['CASH', 'CREDIT', 'WHOLESALE'].includes(customerType)) {
+      const ids = await Customer.find({ type: customerType }).select('_id').lean();
+      q.customerId = { $in: ids.map((c) => c._id) };
+    }
     const rows = await Invoice.find(q).sort({ date: -1, createdAt: -1 }).lean();
     const ret = await returnedMap(rows.map((x) => x._id));
     let data = rows.map((x) => invoiceDto(x, ret[String(x._id)]));
@@ -67,10 +74,39 @@ async function sales(req, res, next) {
       addPair(total, d.total); addPair(collected, d.collected); addPair(open, d.open);
       addPair(gross, d.grossTotal); addPair(returned, d.returned);
     }
+    // The table groups by day or by month: invoices, sales and returns per currency, and the two totals apart.
+    const buckets = {};
+    for (const d of data) {
+      if (d.rawStatus === 'CANCELLED') continue;
+      const key = groupBy === 'day' ? d.date : String(d.date || '').slice(0, 7);
+      const g = buckets[key] || (buckets[key] = { key, invoices: 0, salesUsd: 0, salesKz: 0, returnsUsd: 0, returnsKz: 0 });
+      g.invoices += 1;
+      g.salesUsd += Number(d.grossTotal?.usd) || 0;
+      g.salesKz += Number(d.grossTotal?.kz) || 0;
+      g.returnsUsd += Number(d.returned?.usd) || 0;
+      g.returnsKz += Number(d.returned?.kz) || 0;
+    }
+    const groups = Object.keys(buckets).sort().map((k) => {
+      const g = buckets[k];
+      return {
+        key: g.key, invoices: g.invoices,
+        salesUsd: n2(g.salesUsd), salesKz: n2(g.salesKz), returnsUsd: n2(g.returnsUsd), returnsKz: n2(g.returnsKz),
+        totalUsd: n2(g.salesUsd - g.returnsUsd), totalKz: n2(g.salesKz - g.returnsKz),
+      };
+    });
+    const groupsTotal = groups.reduce((a, g) => ({
+      invoices: a.invoices + g.invoices,
+      salesUsd: n2(a.salesUsd + g.salesUsd), salesKz: n2(a.salesKz + g.salesKz),
+      returnsUsd: n2(a.returnsUsd + g.returnsUsd), returnsKz: n2(a.returnsKz + g.returnsKz),
+      totalUsd: n2(a.totalUsd + g.totalUsd), totalKz: n2(a.totalKz + g.totalKz),
+    }), { invoices: 0, salesUsd: 0, salesKz: 0, returnsUsd: 0, returnsKz: 0, totalUsd: 0, totalKz: 0 });
     res.json({
       success: true,
       count: data.length,
-      summary: { total: outPair(total), collected: outPair(collected), open: outPair(open), grossTotal: outPair(gross), returned: outPair(returned) },
+      groupBy,
+      summary: { total: outPair(total), collected: outPair(collected), open: outPair(open), grossTotal: outPair(gross), returned: outPair(returned), invoices: groupsTotal.invoices },
+      groups,
+      groupsTotal,
       data,
     });
   } catch (e) { next(e); }
