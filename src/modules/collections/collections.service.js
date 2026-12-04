@@ -83,6 +83,36 @@ function computeInvoiceStatus(totals, remainingAmount) {
  * - Reduces customer balance in `debtCurrency` (and moves excess over debt to `creditBalances`)
  * - Optionally allocates across specific invoices (`allocations: [{ invoiceId, amount }]`)
  */
+
+/**
+ * Which invoices a payment settles when the user did not pick any: the oldest open ones first, in
+ * the currency being paid. Without this the customer's balance came down while every invoice kept
+ * its own open amount, so the same page gave two answers to "what is still owed".
+ */
+async function allocateOldestInvoices({ customerId, debtKey, limit, session }) {
+    const cap = toDecimal(limit);
+    if (cap.lte(0)) return [];
+    const invoices = await Invoice.find({
+        customerId,
+        status: { $ne: 'CANCELLED' },
+        [`remainingAmount.${debtKey}`]: { $gt: 0 },
+    }).sort({ date: 1, createdAt: 1 }).session(session);
+
+    const out = [];
+    let left = cap;
+    for (const inv of invoices) {
+        if (left.lte(0)) break;
+        const remaining = toDecimal(inv.remainingAmount[debtKey]);
+        if (remaining.lte(0)) continue;
+        const take = remaining.lt(left) ? remaining : left;
+        const amount = take.toDecimalPlaces(2).toNumber();
+        if (amount <= 0) continue;
+        out.push({ invoiceId: inv._id, amount });
+        left = left.minus(amount);
+    }
+    return out;
+}
+
 async function createCollection({
     customerId,
     cashboxId,
@@ -199,6 +229,21 @@ async function createCollection({
         const currentDebt = toDecimal(customer.balances[debtKey]);
         const settledDec = toDecimal(settledAmount);
 
+        // The invoices this money settles: the ones the user picked, or the oldest open ones up to
+        // the debt itself, so an overpayment is kept as credit and never spread over invoices.
+        const allocCap = settledDec.gt(currentDebt) ? currentDebt : settledDec;
+        let plannedAllocations = [];
+        if (applyMode === 'SPECIFIC_INVOICES' && Array.isArray(allocations) && allocations.length > 0) {
+            plannedAllocations = allocations;
+        } else if (applyMode === 'CUSTOMER_BALANCE' && allocCap.gt(0)) {
+            plannedAllocations = await allocateOldestInvoices({
+                customerId: customer._id,
+                debtKey,
+                limit: allocCap,
+                session,
+            });
+        }
+
         let overpayment = null;
         if (settledDec.gt(currentDebt)) {
             const excess = settledDec.minus(currentDebt).toDecimalPlaces(2).toNumber();
@@ -213,10 +258,10 @@ async function createCollection({
 
         const collectionId = new mongoose.Types.ObjectId();
         const finalAllocations = [];
-        if (applyMode === 'SPECIFIC_INVOICES' && Array.isArray(allocations) && allocations.length > 0) {
+        if (plannedAllocations.length > 0) {
             let allocatedSum = toDecimal(0);
 
-            for (const alloc of allocations) {
+            for (const alloc of plannedAllocations) {
                 const allocAmtDec = toDecimal(alloc.amount);
                 if (allocAmtDec.lte(0)) {
                     const err = new Error('Allocated amount must be greater than zero.');
@@ -307,7 +352,8 @@ async function createCollection({
                     exchangeRate: rateUsed,
                     settledAmount,
                     cashboxAmount: originalRounded,
-                    applyMode: finalAllocations.length > 0 ? 'SPECIFIC_INVOICES' : 'CUSTOMER_BALANCE',
+                    // The mode the user chose, not the one the allocations happen to look like.
+                    applyMode,
                     allocations: finalAllocations,
                     date,
                     notes,

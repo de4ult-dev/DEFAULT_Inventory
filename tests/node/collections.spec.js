@@ -78,9 +78,10 @@ describe('collections: create', () => {
     assert.equal(r.status, 201, JSON.stringify(r.body));
     assert.equal(r.body.data.allocations[0].invoiceNumber, inv.number);
     const d = await invoice();
-    assert.deepEqual(d.collected, { usd: 20, kz: 0 });
-    assert.deepEqual(d.open, { usd: 10, kz: 0 });
-    assert.equal(d.status, 'Partial');
+    // The 10 paid on account settled this invoice too, so all 30 of it is now collected.
+    assert.deepEqual(d.collected, { usd: 30, kz: 0 });
+    assert.deepEqual(d.open, { usd: 0, kz: 0 });
+    assert.equal(d.status, 'Paid');
     assert.equal((await bal()).balanceUsd, 0);
     assert.equal(await box(boxUsd), 30);
     c1.alloc = r.body.data;
@@ -117,23 +118,33 @@ describe('collections: read and cancel', () => {
     assert.equal(await box(boxKz), 0);
     assert.equal((await api(mgr).post(`/api/collections/${c2.id}/cancel`).send({})).status, 400);
   });
-  it('cancel the allocated collection: invoice is open again', async () => {
+  it('cancel the allocated collection: the invoice goes back to what the balance payment left', async () => {
     const r = await api(admin).post(`/api/collections/${c1.alloc.id}/cancel`).send({});
     assert.equal(r.status, 200, JSON.stringify(r.body));
     const d = await invoice();
-    assert.deepEqual(d.collected, { usd: 0, kz: 0 });
-    assert.deepEqual(d.open, { usd: 30, kz: 0 });
-    assert.equal(d.status, 'Unpaid');
+    // Only the 10 paid on account is left against the invoice, and it is still settled by c1.
+    assert.deepEqual(d.collected, { usd: 10, kz: 0 });
+    assert.deepEqual(d.open, { usd: 20, kz: 0 });
+    assert.equal(d.status, 'Partial');
     assert.equal((await bal()).balanceUsd, 20);
     assert.equal(await box(boxUsd), 10);
     assert.equal((await api(admin).get('/api/collections?status=cancelled')).body.total, 2);
   });
-  it('now the invoice can be cancelled, the remaining collection stays as customer credit', async () => {
+  it('the invoice cannot be cancelled while the balance collection still settles it', async () => {
+    assert.equal((await api(admin).post(`/api/invoices/${inv.id}/cancel`).send({})).status, 400);
+  });
+  it('with that collection cancelled too the invoice cancels and the debt goes with it', async () => {
+    const c = await api(admin).post(`/api/collections/${c1.id}/cancel`).send({ reason: 'customer never paid' });
+    assert.equal(c.status, 200, JSON.stringify(c.body));
+    const open = await invoice();
+    assert.deepEqual(open.open, { usd: 30, kz: 0 });
+    assert.equal((await bal()).balanceUsd, 30);
+    assert.equal(await box(boxUsd), 0);
+
     const r = await api(admin).post(`/api/invoices/${inv.id}/cancel`).send({});
     assert.equal(r.status, 200, JSON.stringify(r.body));
-    // the 10 USD paid on account is now customer credit, not a negative balance
-    const c = await bal();
-    assert.equal(c.balanceUsd, 0);
-    assert.equal(c.creditUsd, 10);
+    const after = await bal();
+    assert.equal(after.balanceUsd, 0, 'a cancelled invoice takes its debt with it');
+    assert.equal(after.creditUsd, 0);
   });
 });

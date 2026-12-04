@@ -54,13 +54,16 @@ describe('reports: sales (net of returns)', () => {
     const r = await get(acc, '/api/reports/sales');
     assert.equal(r.body.count, 2);
     assert.deepEqual(r.body.summary.total, { usd: 28, kz: 0 });
-    assert.deepEqual(r.body.summary.collected, { usd: 10, kz: 0 });
-    assert.deepEqual(r.body.summary.open, { usd: 18, kz: 0 });
+    // The 10 collection settled the customer's invoice, so it counts as collected on the report.
+    assert.deepEqual(r.body.summary.collected, { usd: 20, kz: 0 });
+    assert.deepEqual(r.body.summary.open, { usd: 8, kz: 0 });
     assert.deepEqual(r.body.summary.grossTotal, { usd: 40, kz: 0 });
     assert.deepEqual(r.body.summary.returned, { usd: 12, kz: 0 });
   });
   it('filters', async () => {
-    assert.equal((await get(acc, '/api/reports/sales?status=unpaid')).body.count, 1);
+    // The collection left that invoice partly paid, so nothing is fully unpaid any more.
+    assert.equal((await get(acc, '/api/reports/sales?status=unpaid')).body.count, 0);
+    assert.equal((await get(acc, '/api/reports/sales?status=partial')).body.count, 1);
     assert.equal((await get(acc, '/api/reports/sales?status=cancelled')).body.count, 1);
     assert.equal((await get(acc, `/api/reports/sales?customerId=${cust.id}`)).body.count, 1);
     assert.equal((await get(acc, '/api/reports/sales?to=2000-01-01')).body.count, 0);
