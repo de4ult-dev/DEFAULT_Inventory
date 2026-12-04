@@ -43,10 +43,8 @@ describe('a cancelled return that had already refunded money', () => {
     const ret = r.body.data;
     assert.deepEqual(ret.refunded, { usd: 12, kz: 0 });
     assert.equal(await boxBalance(), boxBefore - 12);
-    // What the return does to the customer's debt is a separate question (a cash refund on an
-    // unpaid credit invoice leaves the debt where it was); this test only pins the cancellation,
-    // so it compares the debt before and after the cancel rather than asserting the mid value.
-    const balanceAfterReturn = await customerBalance();
+    // A cash refund hands money back, so the debt it was paid against comes down with it.
+    assert.equal(await customerBalance(), 18, 'the refunded part comes off the debt too');
     const midInvoice = (await api(admin).get(`/api/invoices/${invoice.id}`)).body.data;
     assert.deepEqual(midInvoice.returned, { usd: 12, kz: 0 });
     const midReturned = await reportReturned();
@@ -57,7 +55,7 @@ describe('a cancelled return that had already refunded money', () => {
     assert.equal(cancelled.body.data.status, 'CANCELLED');
 
     assert.equal(await boxBalance(), boxBefore, 'the refunded money goes back into the cashbox');
-    assert.equal(await customerBalance(), balanceAfterReturn, 'cancelling the return does not change the debt it never changed');
+    assert.equal(await customerBalance(), 30, 'cancelling gives the debt back');
     const afterInvoice = (await api(admin).get(`/api/invoices/${invoice.id}`)).body.data;
     assert.deepEqual(afterInvoice.returned, { usd: 0, kz: 0 }, 'the invoice shows nothing returned');
     assert.deepEqual(afterInvoice.total, { usd: 30, kz: 0 });

@@ -401,6 +401,10 @@ async function createReturnInvoice({
             }
             : { usd: 0, kz: 0 };
 
+        // The customer owes less by the whole return, not just the part that was credited: a cash
+        // refund hands money back, so the debt it was paid against has to come down with it.
+        const debtReduction = customer ? { usd: finalTotals.usd, kz: finalTotals.kz } : { usd: 0, kz: 0 };
+
         const returnDoc = new ReturnInvoice({
             number: returnNumber,
             warehouseId: backTo.id,
@@ -413,6 +417,7 @@ async function createReturnInvoice({
             totals: finalTotals,
             refundedAmount: finalRefunded,
             creditedAmount: finalCredited,
+            debtReduction,
             reason,
             createdBy: performedBy,
         });
@@ -420,8 +425,8 @@ async function createReturnInvoice({
         await returnDoc.save({ session });
 
         if (customer) {
-            customer.balances.usd = subMoney(customer.balances.usd, finalCredited.usd, 2);
-            customer.balances.kz = subMoney(customer.balances.kz, finalCredited.kz, 2);
+            customer.balances.usd = subMoney(customer.balances.usd, debtReduction.usd, 2);
+            customer.balances.kz = subMoney(customer.balances.kz, debtReduction.kz, 2);
 
             if (toDecimal(customer.balances.usd).lt(0)) {
                 const excessUsd = toDecimal(customer.balances.usd).abs().toDecimalPlaces(2).toNumber();
@@ -470,7 +475,7 @@ async function createReturnInvoice({
  * Cancels a posted return. All or nothing:
  * - takes the returned goods back out of the bucket they went into (refused if that stock is gone),
  * - puts every cash refund back into the cashbox it came from,
- * - gives back to the customer's account whatever the return had credited (net position changes by the credited amount).
+ * - gives the customer's account back whatever debt the return had taken off (refunded part included).
  * The invoice itself is never edited: its "returned" figure simply stops counting this return.
  */
 async function cancelReturnInvoice({ returnId, reason = '', performedBy = null, date = new Date() }) {
@@ -529,12 +534,15 @@ async function cancelReturnInvoice({ returnId, reason = '', performedBy = null, 
             }, session);
         }
 
-        // 3. Customer account. Credit that the return created comes off first; the rest is debt again.
+        // 3. Customer account. Whatever the return took off the debt goes back: credit balances first,
+        // then the debt itself. Returns posted before debtReduction existed only credited their part.
         if (ret.customerId) {
             const cust = await Customer.findById(ret.customerId).session(session);
             if (cust) {
+                const restore = ret.debtReduction && (ret.debtReduction.usd || ret.debtReduction.kz)
+                    ? ret.debtReduction : ret.creditedAmount;
                 for (const k of ['usd', 'kz']) {
-                    let c = toDecimal(ret.creditedAmount[k]);
+                    let c = toDecimal(restore[k]);
                     if (c.lte(0)) continue;
                     const credit = toDecimal(cust.creditBalances[k] || 0);
                     const fromCredit = credit.lt(c) ? credit : c;

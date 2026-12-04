@@ -111,6 +111,12 @@ const returnInvoiceSchema = new mongoose.Schema(
       usd: { type: Number, default: 0, min: 0 },
       kz: { type: Number, default: 0, min: 0 },
     },
+    // How much of the customer's debt this return took off, refunded part included. Stored so a
+    // cancel gives back exactly what the create took, even for returns posted before this field.
+    debtReduction: {
+      usd: { type: Number, default: 0, min: 0 },
+      kz: { type: Number, default: 0, min: 0 },
+    },
     reason: {
       type: String,
       trim: true,
