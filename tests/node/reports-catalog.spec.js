@@ -37,7 +37,10 @@ describe('reports catalog', () => {
     const r = await api(admin).get('/api/reports/cashbox-movements');
     assert.equal(r.status, 200);
     assert.equal(r.body.total, 2);
-    assert.deepEqual(r.body.totals, { inUsd: 40, outUsd: 0, inKz: 0, outKz: 1500 }, 'USD and Kz are never added together');
+    const { openingUsd, openingKz, closingUsd, closingKz, ...flow } = r.body.totals;
+    assert.deepEqual(flow, { inUsd: 40, outUsd: 0, inKz: 0, outKz: 1500 }, 'USD and Kz are never added together');
+    assert.equal(typeof openingUsd, 'number', 'the period opens with a balance per currency');
+    assert.equal(typeof closingKz, 'number');
     const usd = r.body.cashboxes.find((c) => c.cashboxId === String(usdBox._id));
     assert.equal(usd.inUsd, 40);
     assert.equal(usd.movements, 1);

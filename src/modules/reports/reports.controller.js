@@ -309,34 +309,52 @@ async function cashboxMovements(req, res, next) {
     if (r.to) q.date.$lte = r.to;
     if (cashboxId) q.cashboxId = cashboxId;
     if (currency) q.currency = currency;
-    const moves = await CashMove.find(q).sort({ date: 1 }).lean();
-    const boxes = await Cashbox.find({}).select('name currency').lean();
+    const moves = await CashMove.find(q).sort({ date: 1 }).populate('performedBy', 'fullName').lean();
+    const boxes = await Cashbox.find({}).select('name currency balance').lean();
+    // The opening balance of the period is the box's balance now, less everything that moved since the period began.
+    // Each box holds one currency, so opening, in, out and closing are all in that currency.
+    const sinceFrom = {};
+    const after = await CashMove.find(r.from ? { date: { $gte: r.from } } : {}).select('cashboxId direction amount').lean();
+    for (const m of after) {
+      const k = String(m.cashboxId);
+      sinceFrom[k] = (sinceFrom[k] || 0) + (m.direction === 'IN' ? m.amount : -m.amount);
+    }
     const byBox = {};
-    for (const b of boxes) byBox[String(b._id)] = { cashboxId: String(b._id), name: b.name, currency: b.currency, inUsd: 0, outUsd: 0, inKz: 0, outKz: 0, count: 0 };
+    for (const b of boxes) {
+      const k = String(b._id);
+      const opening = n2((b.balance || 0) - (sinceFrom[k] || 0));
+      byBox[k] = { cashboxId: k, name: b.name, currency: b.currency, opening, inUsd: 0, outUsd: 0, inKz: 0, outKz: 0, in: 0, out: 0, count: 0 };
+    }
     const rows = [];
     for (const m of moves) {
       const key = String(m.cashboxId);
-      const g = byBox[key] || (byBox[key] = { cashboxId: key, name: '', currency: m.currency, inUsd: 0, outUsd: 0, inKz: 0, outKz: 0, count: 0 });
+      const g = byBox[key] || (byBox[key] = { cashboxId: key, name: '', currency: m.currency, opening: 0, inUsd: 0, outUsd: 0, inKz: 0, outKz: 0, in: 0, out: 0, count: 0 });
       g.count += 1;
-      if (m.direction === 'IN') { if (m.currency === 'Kz') g.inKz += m.amount; else g.inUsd += m.amount; }
-      else if (m.currency === 'Kz') g.outKz += m.amount; else g.outUsd += m.amount;
+      if (m.direction === 'IN') { g.in += m.amount; if (m.currency === 'Kz') g.inKz += m.amount; else g.inUsd += m.amount; }
+      else { g.out += m.amount; if (m.currency === 'Kz') g.outKz += m.amount; else g.outUsd += m.amount; }
       rows.push({
         id: String(m._id), date: m.date, cashboxId: key, direction: m.direction, amount: m.amount,
         currency: m.currency, category: m.category || '', reason: m.description || '', referenceNumber: m.referenceNumber || '',
+        user: (m.performedBy && m.performedBy.fullName) || '',
       });
     }
     const groups = Object.values(byBox).filter((g) => g.count > 0).map((g) => ({
       cashboxId: g.cashboxId, name: g.name, currency: g.currency, movements: g.count,
+      opening: n2(g.opening), in: n2(g.in), out: n2(g.out), closing: n2(g.opening + g.in - g.out),
       inUsd: n2(g.inUsd), outUsd: n2(g.outUsd), inKz: n2(g.inKz), outKz: n2(g.outKz),
     }));
     // Totals stay apart per currency: they are never added across USD and Kz.
-    const totals = groups.reduce((a, g) => ({
-      inUsd: a.inUsd + g.inUsd, outUsd: a.outUsd + g.outUsd, inKz: a.inKz + g.inKz, outKz: a.outKz + g.outKz,
-    }), { inUsd: 0, outUsd: 0, inKz: 0, outKz: 0 });
+    const totals = groups.reduce((a, g) => {
+      const k = g.currency === 'Kz' ? 'Kz' : 'Usd';
+      a[`opening${k}`] += g.opening; a[`in${k}`] += g.in; a[`out${k}`] += g.out; a[`closing${k}`] += g.closing;
+      return a;
+    }, { openingUsd: 0, openingKz: 0, inUsd: 0, outUsd: 0, inKz: 0, outKz: 0, closingUsd: 0, closingKz: 0 });
+    const rounded = {};
+    for (const k of Object.keys(totals)) rounded[k] = n2(totals[k]);
     res.json({
       success: true, total: rows.length,
       from: r.from ? day(r.from) : null, to: r.to ? day(r.to) : null,
-      totals: { inUsd: n2(totals.inUsd), outUsd: n2(totals.outUsd), inKz: n2(totals.inKz), outKz: n2(totals.outKz) },
+      totals: rounded,
       cashboxes: groups, data: rows,
     });
   } catch (e) { next(e); }

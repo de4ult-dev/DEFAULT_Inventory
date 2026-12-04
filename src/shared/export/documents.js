@@ -484,18 +484,21 @@ const cashboxMovementsReport = reportHandler(() => require('../../modules/report
   tables: [{
     columns: [
       { key: 'date', label: L('date'), weight: 2 }, { key: 'box', label: L('cashbox'), weight: 3 },
-      { key: 'ref', label: L('reference'), weight: 2 }, { key: 'desc', label: L('description'), weight: 4 },
+      { key: 'ref', label: L('reference'), weight: 3 }, { key: 'desc', label: L('description'), weight: 3 },
       { key: 'dir', label: L('direction'), weight: 2 }, { key: 'amount', label: L('amount'), weight: 3, align: 'end', kind: 'money' },
+      { key: 'user', label: L('user'), weight: 2 },
     ],
     rows: (b.data || []).map((m) => ({
       date: day(m.date), box: (b.cashboxes || []).find((c) => c.cashboxId === m.cashboxId)?.name || '',
       ref: m.referenceNumber || '', desc: m.reason || '', dir: m.direction === 'IN' ? L('in') : L('out'),
-      amount: money(m.amount, m.currency),
+      amount: money(m.amount, m.currency), user: m.user || '',
     })),
   }],
   totals: [
+    { label: L('opening'), ...{ usd: b.totals.openingUsd, kz: b.totals.openingKz } },
     { label: L('in'), ...{ usd: b.totals.inUsd, kz: b.totals.inKz } },
     { label: L('out'), ...{ usd: b.totals.outUsd, kz: b.totals.outKz } },
+    { label: L('closing'), bold: true, ...{ usd: b.totals.closingUsd, kz: b.totals.closingKz } },
   ],
 }));
 
