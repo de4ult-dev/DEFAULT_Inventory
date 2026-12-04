@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const Supplier = require('./supplier');
+const User = require('../users/user');
 const { getNextSequence } = require('../../shared/services/sequence.service');
 const { createOpeningBalance } = require('../opening-balances/openingBalances.service');
 const PurchaseOrder = require('../purchasing/purchaseOrder');
@@ -247,12 +248,12 @@ async function supplierEntries(sup) {
     if (o.status === 'DRAFT') continue;
     const cancelled = o.status === 'CANCELLED';
     if (o.type === 'CONTAINER_RECEIPT') {
-      entries.push({ entryType: 'CONTAINER_RECEIPT', referenceNumber: o.number, date: o.date, status: o.status, currency: o.currency, amount: o.goodsAmount, effect: 0, informational: true });
+      entries.push({ entryType: 'CONTAINER_RECEIPT', referenceNumber: o.number, date: o.date, status: o.status, currency: o.currency, amount: o.goodsAmount, effect: 0, informational: true, createdById: o.createdBy || null });
     } else if (o.type === 'LOCAL_PURCHASE') {
       if (o.status !== 'RECEIVED') continue; // only a received local purchase is owed
-      entries.push({ entryType: 'LOCAL_PURCHASE', referenceNumber: o.number, date: o.date, status: o.status, currency: o.currency, amount: o.goodsAmount, effect: o.goodsAmount });
+      entries.push({ entryType: 'LOCAL_PURCHASE', referenceNumber: o.number, date: o.date, status: o.status, currency: o.currency, amount: o.goodsAmount, effect: o.goodsAmount, createdById: o.createdBy || null });
     } else {
-      entries.push({ entryType: 'CONTAINER_ORDER', referenceNumber: o.number, date: o.date, status: o.status, currency: o.currency, amount: o.goodsAmount, effect: cancelled ? 0 : o.goodsAmount });
+      entries.push({ entryType: 'CONTAINER_ORDER', referenceNumber: o.number, date: o.date, status: o.status, currency: o.currency, amount: o.goodsAmount, effect: cancelled ? 0 : o.goodsAmount, createdById: o.createdBy || null });
     }
   }
   for (const p of payments) {
@@ -260,16 +261,26 @@ async function supplierEntries(sup) {
     // in the debt's currency, so the running balance stays in one currency per line.
     const payCur = p.settleCurrency || p.currency;
     const payAmt = p.settledAmount === null || p.settledAmount === undefined ? p.amount : p.settledAmount;
-    entries.push({ entryType: 'PAYMENT', referenceNumber: p.number, date: p.date, status: p.status, currency: payCur, amount: payAmt, paidIn: p.currency, paidAmount: p.amount, rate: p.rate || null, effect: p.status === 'CANCELLED' ? 0 : -payAmt, notes: p.notes || '' });
+    entries.push({ entryType: 'PAYMENT', referenceNumber: p.number, date: p.date, status: p.status, currency: payCur, amount: payAmt, paidIn: p.currency, paidAmount: p.amount, rate: p.rate || null, effect: p.status === 'CANCELLED' ? 0 : -payAmt, notes: p.notes || '', createdById: p.createdBy || null });
   }
   for (const r of returns) {
     // Goods sent back: what we owe goes down by the same amount, in the same currency.
-    entries.push({ entryType: 'PURCHASE_RETURN', referenceNumber: r.number, date: r.date, status: r.status, currency: r.currency, amount: r.totalAmount, effect: r.status === 'CANCELLED' ? 0 : -r.totalAmount });
+    entries.push({ entryType: 'PURCHASE_RETURN', referenceNumber: r.number, date: r.date, status: r.status, currency: r.currency, amount: r.totalAmount, effect: r.status === 'CANCELLED' ? 0 : -r.totalAmount, createdById: r.createdBy || null });
   }
   for (const b of openings) {
-    entries.push({ entryType: 'OPENING_BALANCE', referenceNumber: b.number, date: b.date, status: b.status, currency: b.currency, amount: b.amount, effect: b.amount, notes: b.notes || '' });
+    entries.push({ entryType: 'OPENING_BALANCE', referenceNumber: b.number, date: b.date, status: b.status, currency: b.currency, amount: b.amount, effect: b.amount, notes: b.notes || '', createdById: b.createdBy || null });
   }
   entries.sort((a, b) => new Date(a.date) - new Date(b.date) || String(a.referenceNumber).localeCompare(String(b.referenceNumber)));
+  // Who created each document, and the two sides of the line the statement prints: what we owe (+) and what we paid (-).
+  const ids = [...new Set(entries.map((e) => (e.createdById ? String(e.createdById) : '')).filter(Boolean))];
+  const users = ids.length ? await User.find({ _id: { $in: ids } }).select('fullName').lean() : [];
+  const nameById = new Map(users.map((u) => [String(u._id), u.fullName || '']));
+  for (const e of entries) {
+    e.user = e.createdById ? nameById.get(String(e.createdById)) || '' : '';
+    e.charged = e.effect > 0 ? e.effect : 0;
+    e.paid = e.effect < 0 ? -e.effect : 0;
+    delete e.createdById;
+  }
   return entries;
 }
 

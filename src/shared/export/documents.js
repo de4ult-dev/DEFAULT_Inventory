@@ -325,11 +325,23 @@ const supplierStatement = reportHandler(() => require('../../modules/suppliers/s
   tables: [{
     columns: [
       { key: 'date', label: L('date'), weight: 2 }, { key: 'type', label: L('type'), weight: 2 }, { key: 'ref', label: L('reference'), weight: 2 },
-      { key: 'amount', label: L('amount'), weight: 2, align: 'end', kind: 'money' }, { key: 'run', label: L('balance'), weight: 2, align: 'end', kind: 'money' },
+      { key: 'charged', label: L('weOwe'), weight: 2, align: 'end', kind: 'money' },
+      { key: 'paid', label: L('paidMinus'), weight: 2, align: 'end', kind: 'money' },
+      { key: 'run', label: L('balance'), weight: 2, align: 'end', kind: 'money' },
+      { key: 'user', label: L('user'), weight: 2 },
     ],
-    rows: (b.data || []).map((e) => ({ date: day(e.date), type: entryName(lang, e.entryType), ref: e.referenceNumber, amount: money(e.amount, e.currency), run: e.runningBalance })),
+    // The two sides of the ledger: what we owe (+) on the left, what we paid (-) on the right, and the balance after each line.
+    rows: (b.data || []).map((e) => ({
+      date: day(e.date), type: entryName(lang, e.entryType), ref: e.referenceNumber,
+      charged: e.charged ? money(e.charged, e.currency) : '', paid: e.paid ? money(e.paid, e.currency) : '',
+      run: e.runningBalance, user: e.user || '',
+    })),
   }],
-  totals: [{ label: L('balance'), bold: true, ...b.summary.currentBalance }],
+  totals: [
+    { label: L('weOwe'), ...b.summary.charged },
+    { label: L('paidMinus'), ...b.summary.paid },
+    { label: L('balance'), bold: true, ...b.summary.closingBalance },
+  ],
 }));
 
 const warehouseStock = reportHandler(() => require('../../modules/warehouses/warehouses.controller').stock, (b, L) => ({
