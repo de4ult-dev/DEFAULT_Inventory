@@ -4,10 +4,15 @@ const crypto = require('crypto');
 const { sendResetEmail } = require('./mailer');
 const RefreshToken = require('./refreshToken');
 const { signAccessToken } = require('../../shared/config/jwt');
+const { checkPassword, describe: describePasswordRules } = require('../../shared/config/passwordPolicy');
 
 const { logAudit } = require('../../shared/services/audit.service');
 
 const MAX_FAILED_ATTEMPTS = () => Math.max(1, Number(process.env.LOGIN_MAX_FAILED_ATTEMPTS || 5));
+
+// The reset link lives 30 minutes and the "Resend" button waits 45 seconds (frames 104:323 and 104:400).
+const RESET_LINK_MINUTES = () => Math.max(1, Number(process.env.RESET_LINK_MINUTES || 30));
+const RESET_RESEND_COOLDOWN_SECONDS = () => Math.max(0, Number(process.env.RESET_RESEND_COOLDOWN_SECONDS || 45));
 
 const DEFAULT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '7d';
 const REMEMBER_EXPIRES_IN = process.env.JWT_REMEMBER_EXPIRES_IN || '30d';
@@ -215,8 +220,16 @@ async function changePassword(req, res, next) {
         if (confirmPassword !== undefined && newPassword !== confirmPassword) {
             return res.status(400).json({ success: false, message: 'Password and confirm password do not match.' });
         }
-        if (String(newPassword).length < 6) {
-            return res.status(400).json({ success: false, message: 'Password must be at least 6 characters long.' });
+        const policy = checkPassword(newPassword);
+        if (!policy.valid) {
+            return res.status(400).json({
+                success: false,
+                message: policy.failed[0].label + '.',
+                failed: policy.failed,
+                score: policy.score,
+                maxScore: policy.maxScore,
+                strength: policy.strength,
+            });
         }
         const user = await User.findById(req.user._id).select('+passwordHash');
         if (!user || !(await bcrypt.compare(String(currentPassword), user.passwordHash))) {
@@ -253,6 +266,62 @@ function hashResetToken(token) {
         return crypto.createHash('sha256').update(String(token)).digest('hex');
     }
 
+    // "ahmed.ali@company.com" -> "a***@company.com": what the check-email screen shows.
+    function maskEmail(email) {
+        const raw = String(email || '');
+        const at = raw.indexOf('@');
+        if (at < 1) return '***';
+        return `${raw[0]}***${raw.slice(at)}`;
+    }
+
+    // When each address last asked for a link. Keyed by the address the user typed, so an address
+    // that has no account waits the same 45 seconds and gives nothing away.
+    const lastResetRequestAt = new Map();
+    function secondsUntilResend(email) {
+        const at = lastResetRequestAt.get(email);
+        if (!at) return 0;
+        const left = Math.ceil((RESET_RESEND_COOLDOWN_SECONDS() * 1000 - (Date.now() - at)) / 1000);
+        return left > 0 ? left : 0;
+    }
+    function markResetRequest(email) {
+        lastResetRequestAt.set(email, Date.now());
+        // Keep the map from growing: drop anything older than an hour.
+        const cutoff = Date.now() - 60 * 60 * 1000;
+        for (const [key, when] of lastResetRequestAt) {
+            if (when < cutoff) lastResetRequestAt.delete(key);
+        }
+    }
+
+    // Puts a fresh token on the user and mails the link. Returns nothing: the caller answers the same
+    // way whether or not the account exists.
+    async function sendResetLink(user) {
+        const rawToken = crypto.randomBytes(32).toString('hex');
+        const minutes = RESET_LINK_MINUTES();
+        user.resetPasswordTokenHash = hashResetToken(rawToken);
+        user.resetPasswordExpiresAt = new Date(Date.now() + minutes * 60 * 1000);
+        await user.save();
+
+        const baseUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
+        const resetLink = `${baseUrl}/reset-password?token=${rawToken}`;
+        try {
+            await sendResetEmail(user.email, resetLink, minutes);
+        } catch (mailErr) {
+            console.error('Failed to send reset email:', mailErr.message);
+        }
+    }
+
+    // The answer both screens read: the masked address, how long the link lives, how long until
+    // "Resend" works again.
+    function resetAnswer(email, resendInSeconds) {
+        return {
+            success: true,
+            message: 'If an account with that email exists, a reset link has been sent.',
+            maskedEmail: maskEmail(email),
+            linkValidMinutes: RESET_LINK_MINUTES(),
+            resendInSeconds,
+        };
+    }
+
     // POST /api/auth/forgot-password
     async function forgotPassword(req, res, next) {
         try {
@@ -266,30 +335,19 @@ function hashResetToken(token) {
             }
 
             const normalizedEmail = String(email).trim().toLowerCase();
-            const user = await User.findOne({ email: normalizedEmail });
 
-            if (user && user.isActive) {
-                const rawToken = crypto.randomBytes(32).toString('hex');
-                user.resetPasswordTokenHash = hashResetToken(rawToken);
-                user.resetPasswordExpiresAt = new Date(Date.now() + 15 * 60 * 1000);
-                await user.save();
-
-                const baseUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
-                const resetLink = `${baseUrl}/reset-password?token=${rawToken}`;
-
-               
-                  try {
-                          await sendResetEmail(user.email, resetLink);
-                     } catch (mailErr) {
-                     console.error('Failed to send reset email:', mailErr.message);
-                     }
+            // Inside the cooldown nothing is sent again; the screen keeps counting down.
+            const waiting = secondsUntilResend(normalizedEmail);
+            if (waiting > 0) {
+                return res.status(200).json(resetAnswer(normalizedEmail, waiting));
             }
 
+            const user = await User.findOne({ email: normalizedEmail });
+            if (user && user.isActive) await sendResetLink(user);
+            markResetRequest(normalizedEmail);
+
             // نفس الرد دايمًا عشان محدش يعرف الإيميل مسجل ولا لأ
-            return res.status(200).json({
-                success: true,
-                message: 'If an account with that email exists, a reset link has been sent.',
-            });
+            return res.status(200).json(resetAnswer(normalizedEmail, RESET_RESEND_COOLDOWN_SECONDS()));
         } catch (err) {
             if (next) return next(err);
             return res.status(500).json({
@@ -297,6 +355,41 @@ function hashResetToken(token) {
                 message: 'Failed to process request.',
             });
         }
+    }
+
+    // POST /api/auth/resend-reset  { email }
+    // The "Resend in 00:45" button. Refuses with 429 and the seconds left while the cooldown runs.
+    async function resendReset(req, res, next) {
+        try {
+            const { email } = req.body || {};
+            if (!email) {
+                return res.status(400).json({ success: false, message: 'Email is required.' });
+            }
+            const normalizedEmail = String(email).trim().toLowerCase();
+            const waiting = secondsUntilResend(normalizedEmail);
+            if (waiting > 0) {
+                return res.status(429).json({
+                    success: false,
+                    message: `Please wait ${waiting} seconds before asking for another link.`,
+                    retryAfterSeconds: waiting,
+                });
+            }
+
+            const user = await User.findOne({ email: normalizedEmail });
+            if (user && user.isActive) await sendResetLink(user);
+            markResetRequest(normalizedEmail);
+
+            return res.status(200).json(resetAnswer(normalizedEmail, RESET_RESEND_COOLDOWN_SECONDS()));
+        } catch (err) {
+            if (next) return next(err);
+            return res.status(500).json({ success: false, message: 'Failed to send another link.' });
+        }
+    }
+
+    // GET /api/auth/password-rules
+    // What the reset and first-login screens draw: the four rules, the strength labels and the minimum length.
+    async function passwordRules(req, res) {
+        return res.status(200).json({ success: true, ...describePasswordRules() });
     }
 
     // POST /api/auth/reset-password
@@ -318,10 +411,15 @@ function hashResetToken(token) {
                 });
             }
 
-            if (String(password).length < 6) {
+            const policy = checkPassword(password);
+            if (!policy.valid) {
                 return res.status(400).json({
                     success: false,
-                    message: 'Password must be at least 6 characters long.',
+                    message: policy.failed[0].label + '.',
+                    failed: policy.failed,
+                    score: policy.score,
+                    maxScore: policy.maxScore,
+                    strength: policy.strength,
                 });
             }
 
@@ -345,6 +443,7 @@ function hashResetToken(token) {
             user.resetPasswordTokenHash = null;
             user.resetPasswordExpiresAt = null;
             await user.save();
+            lastResetRequestAt.delete(String(user.email || '').trim().toLowerCase());
 
             return res.status(200).json({
                 success: true,
@@ -359,4 +458,4 @@ function hashResetToken(token) {
         }
     }
 
-  module.exports = { signup, login, me, changePassword, forgotPassword, resetPassword };
+  module.exports = { signup, login, me, changePassword, forgotPassword, resendReset, passwordRules, resetPassword };

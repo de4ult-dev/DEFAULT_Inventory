@@ -87,18 +87,18 @@ describe('temporary password and forced change', () => {
     assert.equal(blocked.status, 403);
     assert.equal(blocked.body.code, 'PASSWORD_CHANGE_REQUIRED');
     assert.equal((await api(s.body.token).get('/api/auth/me')).status, 200);
-    assert.equal((await api(s.body.token).post('/api/auth/change-password').send({ currentPassword: 'bad', newPassword: 'brand-new-1' })).status, 400);
+    assert.equal((await api(s.body.token).post('/api/auth/change-password').send({ currentPassword: 'bad', newPassword: 'Brand-new-1' })).status, 400);
     assert.equal((await api(s.body.token).post('/api/auth/change-password').send({ currentPassword: tempPw, newPassword: tempPw })).status, 400);
-    const ok = await api(s.body.token).post('/api/auth/change-password').send({ currentPassword: tempPw, newPassword: 'brand-new-1' });
+    const ok = await api(s.body.token).post('/api/auth/change-password').send({ currentPassword: tempPw, newPassword: 'Brand-new-1' });
     assert.equal(ok.status, 200);
     assert.equal((await api(s.body.token).get('/api/auth/me')).status, 401);
     assert.notEqual((await api(ok.body.token).get('/api/customers')).body.code, 'PASSWORD_CHANGE_REQUIRED');
     assert.equal((await signIn('tmpuser', tempPw)).status, 401);
-    assert.equal((await signIn('tmpuser', 'brand-new-1')).status, 200);
+    assert.equal((await signIn('tmpuser', 'Brand-new-1')).status, 200);
     assert.equal((await User.findById(uid)).mustChangePassword, false);
   });
   it('admin reset with a generated password unlocks, forces a change and ends sessions', async () => {
-    const live = (await signIn('tmpuser', 'brand-new-1')).body.token;
+    const live = (await signIn('tmpuser', 'Brand-new-1')).body.token;
     await User.updateOne({ _id: uid }, { $set: { lockedAt: new Date(), failedLoginAttempts: 5 } });
     const r = await api(admin).post(`/api/users/${uid}/reset-password`).send({ generateTemporaryPassword: true });
     assert.equal(r.status, 200);

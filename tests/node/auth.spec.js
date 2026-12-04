@@ -100,18 +100,103 @@ describe('password reset', () => {
     assert.equal((await request(app).post('/api/auth/forgot-password').send({})).status, 400);
   });
   it('reset-password rejects a bad token, accepts a valid one once', async () => {
-    const bad = await request(app).post('/api/auth/reset-password').send({ token: 'nope', password: 'newpass123' });
+    const bad = await request(app).post('/api/auth/reset-password').send({ token: 'nope', password: 'Newpass123!' });
     assert.equal(bad.status, 400);
     const raw = 'abc123rawtoken';
     await User.updateOne({ username: 'ali' }, {
       resetPasswordTokenHash: crypto.createHash('sha256').update(raw).digest('hex'),
       resetPasswordExpiresAt: new Date(Date.now() + 60000),
     });
-    const ok = await request(app).post('/api/auth/reset-password').send({ token: raw, password: 'newpass123', confirmPassword: 'newpass123' });
+    const ok = await request(app).post('/api/auth/reset-password').send({ token: raw, password: 'Newpass123!', confirmPassword: 'Newpass123!' });
     assert.equal(ok.status, 200);
-    const login = await request(app).post('/api/auth/login').send({ username: 'ali', password: 'newpass123' });
+    const login = await request(app).post('/api/auth/login').send({ username: 'ali', password: 'Newpass123!' });
     assert.equal(login.status, 200);
-    const reuse = await request(app).post('/api/auth/reset-password').send({ token: raw, password: 'another123' });
+    const reuse = await request(app).post('/api/auth/reset-password').send({ token: raw, password: 'Another123!' });
     assert.equal(reuse.status, 400);
+  });
+});
+
+describe('password rules and the reset cooldown', () => {
+  const sha = (t) => crypto.createHash('sha256').update(t).digest('hex');
+
+  it('GET /api/auth/password-rules lists the four rules the screens tick off', async () => {
+    const r = await request(app).get('/api/auth/password-rules');
+    assert.equal(r.status, 200);
+    assert.equal(r.body.minLength, 8);
+    assert.deepEqual(r.body.rules.map((x) => x.label), [
+      'At least 8 characters',
+      'Upper and lower case letters',
+      'At least one number',
+      'At least one special character',
+    ]);
+    assert.deepEqual(r.body.strengthLabels, ['Weak', 'Fair', 'Good', 'Strong']);
+  });
+
+  it('reset-password names every rule the password breaks', async () => {
+    const raw = 'rulesrawtoken1';
+    await User.updateOne({ username: 'ali' }, {
+      resetPasswordTokenHash: sha(raw),
+      resetPasswordExpiresAt: new Date(Date.now() + 60000),
+    });
+    const weak = await request(app).post('/api/auth/reset-password').send({ token: raw, password: 'short' });
+    assert.equal(weak.status, 400);
+    assert.deepEqual(weak.body.failed.map((f) => f.id), ['length', 'case', 'number', 'special']);
+    assert.equal(weak.body.strength, 'Weak');
+    const partial = await request(app).post('/api/auth/reset-password').send({ token: raw, password: 'longenough1' });
+    assert.equal(partial.status, 400);
+    assert.deepEqual(partial.body.failed.map((f) => f.id), ['case', 'special']);
+    const ok = await request(app).post('/api/auth/reset-password').send({ token: raw, password: 'Str0ng-pass', confirmPassword: 'Str0ng-pass' });
+    assert.equal(ok.status, 200);
+  });
+
+  it('forgot-password masks the address and promises a 30-minute link', async () => {
+    const { user } = await makeUser('SALES');
+    const before = sentEmails.length;
+    const r = await request(app).post('/api/auth/forgot-password').send({ email: user.email });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.maskedEmail, `${user.email[0]}***${user.email.slice(user.email.indexOf('@'))}`);
+    assert.equal(r.body.linkValidMinutes, 30);
+    assert.equal(r.body.resendInSeconds, 45);
+    assert.equal(sentEmails.length, before + 1);
+
+    // the token the mail carries really lives 30 minutes
+    const token = new URL(sentEmails[sentEmails.length - 1].link).searchParams.get('token');
+    const saved = await User.findById(user._id).select('+resetPasswordTokenHash +resetPasswordExpiresAt');
+    assert.equal(saved.resetPasswordTokenHash, sha(token));
+    const minutes = (saved.resetPasswordExpiresAt.getTime() - Date.now()) / 60000;
+    assert.ok(minutes > 29 && minutes <= 30, `link lives ${minutes} minutes`);
+  });
+
+  it('resend-reset refuses inside the cooldown and works after it', async () => {
+    const { user } = await makeUser('SALES');
+    process.env.RESET_RESEND_COOLDOWN_SECONDS = '45';
+    try {
+      const first = await request(app).post('/api/auth/forgot-password').send({ email: user.email });
+      assert.equal(first.status, 200);
+      const before = sentEmails.length;
+      const blocked = await request(app).post('/api/auth/resend-reset').send({ email: user.email });
+      assert.equal(blocked.status, 429);
+      assert.ok(blocked.body.retryAfterSeconds > 0 && blocked.body.retryAfterSeconds <= 45);
+      assert.equal(sentEmails.length, before, 'nothing is sent inside the cooldown');
+
+      process.env.RESET_RESEND_COOLDOWN_SECONDS = '0';
+      const again = await request(app).post('/api/auth/resend-reset').send({ email: user.email });
+      assert.equal(again.status, 200);
+      assert.equal(sentEmails.length, before + 1);
+      assert.equal(again.body.resendInSeconds, 0);
+    } finally {
+      delete process.env.RESET_RESEND_COOLDOWN_SECONDS;
+    }
+    assert.equal((await request(app).post('/api/auth/resend-reset').send({})).status, 400);
+  });
+
+  it('a resend to an address with no account waits the same and gives nothing away', async () => {
+    const before = sentEmails.length;
+    const a = await request(app).post('/api/auth/forgot-password').send({ email: 'ghost@test.local' });
+    assert.equal(a.status, 200);
+    assert.equal(sentEmails.length, before, 'no mail to an address with no account');
+    const b = await request(app).post('/api/auth/resend-reset').send({ email: 'ghost@test.local' });
+    assert.equal(b.status, 429);
+    assert.ok(b.body.retryAfterSeconds > 0);
   });
 });
