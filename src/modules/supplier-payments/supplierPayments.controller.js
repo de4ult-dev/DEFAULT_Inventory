@@ -20,6 +20,12 @@ function toDto(p) {
     cashbox: p.cashboxNameSnapshot || '',
     currency: p.currency,
     amount: p.amount,
+    // The debt this payment settles. Same as currency unless it was paid in the other currency at a rate.
+    settleCurrency: p.settleCurrency || p.currency,
+    settledAmount: p.settledAmount === null || p.settledAmount === undefined ? p.amount : p.settledAmount,
+    rate: p.rate === null || p.rate === undefined ? null : p.rate,
+    orderId: p.orderId ? String(p.orderId) : null,
+    reference: p.reference || '',
     creditAmount: p.creditAmount || 0,
     paid: { usd: p.currency === 'USD' ? p.amount : 0, kz: p.currency === 'Kz' ? p.amount : 0 },
     date: p.date,
@@ -72,8 +78,9 @@ async function getOne(req, res, next) {
   } catch (e) { next(e); }
 }
 
-// POST /api/supplier-payments  { supplierId, cashboxId, amount, notes?, date? }
-// The currency is the cashbox's. There is no exchange rate on this endpoint.
+// POST /api/supplier-payments  { supplierId, cashboxId, amount, settleCurrency?, rate?, orderId?, reference?, notes?, date? }
+// The cashbox's currency is what leaves it. When settleCurrency is the other currency the payment settles it at
+// `rate` (Kz per USD): the supplier's balance moves in the debt currency only, never summed across currencies.
 async function create(req, res, next) {
   try {
     const b = req.body || {};
@@ -87,7 +94,9 @@ async function create(req, res, next) {
       if (date.getTime() > Date.now() + 24 * 3600 * 1000) return fail(res, 400, 'Date cannot be in the future.');
     }
     const { payment, supplier } = await createSupplierPayment({
-      supplierId: b.supplierId, cashboxId: b.cashboxId, amount: b.amount, notes: b.notes || '', date, performedBy: req.user._id, confirmOverpay: b.confirmOverpay === true,
+      supplierId: b.supplierId, cashboxId: b.cashboxId, amount: b.amount,
+      currency: b.currency || null, settleCurrency: b.settleCurrency || null, rate: b.rate, orderId: b.orderId || null,
+      reference: b.reference || '', notes: b.notes || '', date, performedBy: req.user._id, confirmOverpay: b.confirmOverpay === true,
     });
     res.status(201).json({
       success: true,

@@ -256,7 +256,11 @@ async function supplierEntries(sup) {
     }
   }
   for (const p of payments) {
-    entries.push({ entryType: 'PAYMENT', referenceNumber: p.number, date: p.date, status: p.status, currency: p.currency, amount: p.amount, effect: p.status === 'CANCELLED' ? 0 : -p.amount, notes: p.notes || '' });
+    // A payment made in the other currency settles the debt at its rate: the ledger line is the settled amount,
+    // in the debt's currency, so the running balance stays in one currency per line.
+    const payCur = p.settleCurrency || p.currency;
+    const payAmt = p.settledAmount === null || p.settledAmount === undefined ? p.amount : p.settledAmount;
+    entries.push({ entryType: 'PAYMENT', referenceNumber: p.number, date: p.date, status: p.status, currency: payCur, amount: payAmt, paidIn: p.currency, paidAmount: p.amount, rate: p.rate || null, effect: p.status === 'CANCELLED' ? 0 : -payAmt, notes: p.notes || '' });
   }
   for (const r of returns) {
     // Goods sent back: what we owe goes down by the same amount, in the same currency.

@@ -1,4 +1,6 @@
+const mongoose = require('mongoose');
 const SupplierPayment = require('./supplierPayment');
+const PurchaseOrder = require('../purchasing/purchaseOrder');
 const Supplier = require('../suppliers/supplier');
 const Cashbox = require('../treasury/cashbox');
 const { recordCashMovement } = require('../treasury/treasury.service');
@@ -16,7 +18,7 @@ const balKey = (currency) => (currency === 'USD' ? 'usd' : 'kz');
  * Paying more than is owed is only accepted with confirmOverpay: the extra becomes an advance
  * (creditBalances) in the same currency, which can be applied to later purchases (applySupplierCredit).
  */
-async function createSupplierPayment({ supplierId, cashboxId, amount, notes = '', date = new Date(), performedBy = null, confirmOverpay = false }) {
+async function createSupplierPayment({ supplierId, cashboxId, amount, currency: currency_ = null, settleCurrency: settleCurrency_ = null, rate = null, orderId = null, reference = '', notes = '', date = new Date(), performedBy = null, confirmOverpay = false }) {
   const amt = toDecimal(amount);
   if (amt.lte(0)) throw bad('Amount must be greater than zero.');
   const clean = amt.toDecimalPlaces(2).toNumber();
@@ -28,23 +30,58 @@ async function createSupplierPayment({ supplierId, cashboxId, amount, notes = ''
     if (!cashbox) throw bad('Cashbox not found.', 404);
     if (!cashbox.isActive) throw bad(`Cashbox "${cashbox.name}" is inactive.`);
 
+    // The cashbox decides what leaves; the debt currency is what comes off the balance. Paying in the other
+    // currency settles it at the rate the user typed (Kz per USD), and only that currency's balance moves.
     const currency = cashbox.currency;
-    const key = balKey(currency);
+    if (currency_ && currency_ !== currency) throw bad(`The cashbox "${cashbox.name}" is in ${currency}, so the payment is in ${currency}.`);
+    const settle = settleCurrency_ === 'USD' || settleCurrency_ === 'Kz' ? settleCurrency_ : currency;
+    const cross = settle !== currency;
+    let rateNum = null;
+    let settled = amt;
+    if (cross) {
+      rateNum = Number(rate);
+      if (!Number.isFinite(rateNum) || rateNum <= 0) throw bad('rate (Kz per USD) is required when the payment currency is not the currency of the debt.');
+      settled = currency === 'Kz' ? amt.div(rateNum) : amt.mul(rateNum);
+    }
+    const settledClean = settled.toDecimalPlaces(2).toNumber();
+    if (settledClean <= 0) throw bad('The payment settles to zero at that rate.');
+
+    // The container order it is applied to, when one was picked.
+    let order = null;
+    if (orderId) {
+      if (!mongoose.Types.ObjectId.isValid(String(orderId))) throw bad('Invalid orderId.');
+      order = await PurchaseOrder.findById(orderId).session(session);
+      if (!order) throw bad('Order not found.', 404);
+      if (String(order.supplierId) !== String(supplier._id)) throw bad('That order belongs to another supplier.');
+      if (order.status === 'CANCELLED') throw bad(`Order ${order.number} is cancelled.`);
+      if (order.currency !== settle) throw bad(`Order ${order.number} is in ${order.currency}, so it cannot be settled with a ${settle} payment.`);
+    }
+
+    const key = balKey(settle);
     const owed = toDecimal(supplier.balances[key] || 0);
     const owedPos = owed.gt(0) ? owed : toDecimal(0);
-    const excess = amt.gt(owedPos) ? amt.minus(owedPos).toDecimalPlaces(2) : toDecimal(0);
-    if (excess.gt(0) && !confirmOverpay) {
-      if (owed.lte(0)) throw bad(`${supplier.name} has no ${currency} balance to pay. Send confirmOverpay: true to record it as an advance of ${clean} ${currency}.`);
-      throw bad(`Payment (${clean} ${currency}) is more than the ${currency} balance owed to ${supplier.name} (${owed.toNumber()} ${currency}). Send confirmOverpay: true to keep the extra ${excess.toNumber()} ${currency} as an advance.`);
+    let creditPart = 0;
+    if (cross) {
+      // No advance is invented across currencies: the rate would decide it, and the user did not say.
+      if (owed.lte(0)) throw bad(`${supplier.name} has no ${settle} balance to pay.`);
+      if (settled.gt(owed)) throw bad(`The payment settles ${settledClean} ${settle} but only ${owed.toNumber()} ${settle} is owed to ${supplier.name}. Lower the amount or the rate.`);
+    } else {
+      const excess = amt.gt(owedPos) ? amt.minus(owedPos).toDecimalPlaces(2) : toDecimal(0);
+      if (excess.gt(0) && !confirmOverpay) {
+        if (owed.lte(0)) throw bad(`${supplier.name} has no ${currency} balance to pay. Send confirmOverpay: true to record it as an advance of ${clean} ${currency}.`);
+        throw bad(`Payment (${clean} ${currency}) is more than the ${currency} balance owed to ${supplier.name} (${owed.toNumber()} ${currency}). Send confirmOverpay: true to keep the extra ${excess.toNumber()} ${currency} as an advance.`);
+      }
+      creditPart = excess.toNumber();
     }
-    const creditPart = excess.toNumber();
-    const owedPart = amt.minus(excess).toDecimalPlaces(2).toNumber();
+    const owedPart = settled.minus(creditPart).toDecimalPlaces(2).toNumber();
 
     const number = await getNextSequence('SUPPLIER_PAYMENT', 'SPAY', session);
     const [doc] = await SupplierPayment.create([{
       number, supplierId: supplier._id, supplierNameSnapshot: supplier.name,
       cashboxId: cashbox._id, cashboxNameSnapshot: cashbox.name,
-      currency, amount: clean, creditAmount: creditPart, date, notes, createdBy: performedBy,
+      currency, amount: clean, settleCurrency: settle, settledAmount: settledClean, rate: rateNum,
+      orderId: order ? order._id : null, reference: reference || '',
+      creditAmount: creditPart, date, notes, createdBy: performedBy,
     }], { session });
 
     await recordCashMovement({
@@ -64,8 +101,8 @@ async function createSupplierPayment({ supplierId, cashboxId, amount, notes = ''
     await logAudit({
       entityType: 'SupplierPayment', entityId: doc._id, entityNumber: number, action: 'CREATE',
       reason: notes || `Paid ${supplier.name}`,
-      before: { supplierBalance: { currency, amount: owed.toNumber() } },
-      after: { supplierId: supplier._id, amount: clean, creditAmount: creditPart, currency, cashboxId: cashbox._id, supplierBalance: { currency, amount: supplier.balances[key] } },
+      before: { supplierBalance: { currency: settle, amount: owed.toNumber() } },
+      after: { supplierId: supplier._id, amount: clean, currency, settleCurrency: settle, settledAmount: settledClean, rate: rateNum, orderId: order ? order._id : null, creditAmount: creditPart, cashboxId: cashbox._id, supplierBalance: { currency: settle, amount: supplier.balances[key] } },
       performedBy, timestamp: date,
     }, session);
     return { payment: doc, supplier };
@@ -88,7 +125,8 @@ async function cancelSupplierPayment({ paymentId, reason = '', performedBy = nul
       description: why, reason: why, performedBy, date,
     }, session);
 
-    const key = balKey(p.currency);
+    const key = balKey(p.settleCurrency || p.currency);
+    const restore = toDecimal(p.settledAmount === null || p.settledAmount === undefined ? p.amount : p.settledAmount);
     const prev = supplier.balances[key] || 0;
     // The advance part of the payment has to still be there; if it was already applied to a purchase, it cannot be undone.
     const creditPart = p.creditAmount || 0;
@@ -97,7 +135,7 @@ async function cancelSupplierPayment({ paymentId, reason = '', performedBy = nul
       if (haveCredit.lt(creditPart)) throw bad(`The advance from payment ${p.number} was already applied, so it cannot be cancelled.`, 409);
       supplier.creditBalances[key] = subMoney(haveCredit, creditPart, 2);
     }
-    supplier.balances[key] = addMoney(prev, toDecimal(p.amount).minus(creditPart).toDecimalPlaces(2).toNumber(), 2);
+    supplier.balances[key] = addMoney(prev, restore.minus(creditPart).toDecimalPlaces(2).toNumber(), 2);
     await supplier.save({ session });
 
     p.status = 'CANCELLED';
