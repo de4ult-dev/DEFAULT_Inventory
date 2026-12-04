@@ -76,6 +76,10 @@ function toDto(inv, returned = { usd: 0, kz: 0 }) {
     returned: { usd: r2(returned.usd || 0), kz: r2(returned.kz || 0) },
     status: STATUS[status],
     rawStatus: inv.status,
+    // Who wrote the invoice. Older rows created before this field existed have no attribution.
+    createdBy: inv.createdBy && (inv.createdBy._id || inv.createdBy)
+      ? { id: String(inv.createdBy._id || inv.createdBy), name: inv.createdBy.fullName || '' }
+      : null,
     cancelReason: inv.cancelReason || '',
     cancelledAt: inv.cancelledAt || null,
     notes: inv.notes || '',
@@ -124,7 +128,7 @@ async function list(req, res, next) {
       const rx = new RegExp(esc(search), 'i');
       q.$or = [{ number: rx }, { customerNameSnapshot: rx }];
     }
-    const rows = await Invoice.find(q).sort({ date: -1, createdAt: -1 }).lean();
+    const rows = await Invoice.find(q).sort({ date: -1, createdAt: -1 }).populate('createdBy', 'fullName').lean();
     const ret = await returnedMap(rows.map((r) => r._id));
     let data = rows.map((r) => toDto(r, ret[String(r._id)]));
     if (wantStatus) data = data.filter((d) => d.status === wantStatus);
@@ -137,7 +141,7 @@ async function list(req, res, next) {
 async function getOne(req, res, next) {
   try {
     if (!validId(req.params.id)) return fail(res, 400, 'Invalid invoice id.');
-    const inv = await Invoice.findById(req.params.id).lean();
+    const inv = await Invoice.findById(req.params.id).populate('createdBy', 'fullName').lean();
     if (!inv) return fail(res, 404, 'Invoice not found.');
     const [items, pays] = await Promise.all([
       InvoiceItem.find({ invoiceId: inv._id }).lean(),
