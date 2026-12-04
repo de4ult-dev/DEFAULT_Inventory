@@ -88,13 +88,21 @@ async function stats(req, res, next) {
     const rows = await PurchaseOrder.find({ type: 'CONTAINER_ORDER' }).lean();
     const live = rows.filter((o) => o.status !== 'CANCELLED');
     const st = live.map(displayStatus);
+    // Money is never added across currencies: a Kz container's value must not be counted as USD.
+    const sumFor = (currency) => Math.round(
+      live.filter((o) => (o.currency || 'USD') === currency).reduce((s, o) => s + (o.totalAmount || 0), 0) * 100,
+    ) / 100;
+    const usd = sumFor('USD');
+    const kz = sumFor('Kz');
     res.json({
       success: true,
       data: {
         totalContainers: rows.length,
         inTransit: st.filter((s) => s === 'In Transit').length,
         arrived: st.filter((s) => s === 'Arrived').length,
-        totalValueUsd: Math.round(live.reduce((s, o) => s + (o.totalAmount || 0), 0) * 100) / 100,
+        totalValueUsd: usd,
+        totalValueKz: kz,
+        totalValue: { usd, kz },
       },
     });
   } catch (e) { next(e); }

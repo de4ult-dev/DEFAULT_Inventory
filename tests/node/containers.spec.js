@@ -76,6 +76,9 @@ describe('containers: lifecycle', () => {
     assert.equal(st.totalContainers, 1);
     assert.equal(st.inTransit, 1);
     assert.equal(st.totalValueUsd, 200);
+    // Value is reported per currency so a Kz container can never be counted as USD.
+    assert.equal(st.totalValueKz, 0);
+    assert.deepEqual(st.totalValue, { usd: 200, kz: 0 });
     const d = (await api(admin).get(`/api/containers/${c1.id}`)).body.data;
     assert.equal(d.lines.length, 2);
     assert.equal(d.receipts.length, 0);
