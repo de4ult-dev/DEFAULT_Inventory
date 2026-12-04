@@ -17,6 +17,9 @@ function toDto(s) {
     defaultCurrency: s.defaultCurrency,
     city: s.city || '',
     phone: s.phone || '',
+    email: s.email || '',
+    taxNumber: s.taxNumber || '',
+    contactPerson: s.contactPerson || '',
     address: s.address || '',
     notes: s.notes || '',
     balanceUsd: s.balances?.usd || 0, // المستحق للمورد
@@ -64,6 +67,19 @@ async function summary(req, res, next) {
 
 const fail = (res, code, message) => res.status(code).json({ success: false, message });
 
+// A supplier with real movements cannot have its opening balance edited any more: the edit form shows
+// it read-only and points at an adjustment document instead. An opening balance on its own does not lock it,
+// so a supplier created by mistake can still be corrected before anything else happens to it.
+async function hasTransactions(sid) {
+  const [orders, payments, returns] = await Promise.all([
+    PurchaseOrder.countDocuments({ supplierId: sid, status: { $ne: 'DRAFT' } }),
+    SupplierPayment.countDocuments({ supplierId: sid, status: 'POSTED' }),
+    PurchaseReturn.countDocuments({ supplierId: sid }),
+  ]);
+  return orders + payments + returns > 0;
+}
+
+
 // Reads the form's opening balance, either as { usd, kz } or as the two flat fields. Zero means no line at all.
 function openingAmounts(b) {
   const src = b.openingBalance && typeof b.openingBalance === 'object' ? b.openingBalance : {};
@@ -103,12 +119,35 @@ async function list(req, res, next) {
   } catch (e) { next(e); }
 }
 
+// GET /api/suppliers/:id
+// The supplier page: the record, its three header cards (open container orders, last payment, whether the
+// opening balance is still editable) and the newest ledger lines with the running balance per currency.
 async function getOne(req, res, next) {
   try {
     if (!validId(req.params.id)) return fail(res, 400, 'Invalid supplier id.');
     const s = await Supplier.findById(req.params.id).lean();
     if (!s) return fail(res, 404, 'Supplier not found.');
-    res.json({ success: true, data: toDto(s) });
+    const [openContainerOrders, lastPayment, locked, entries] = await Promise.all([
+      PurchaseOrder.countDocuments({ supplierId: s._id, type: 'CONTAINER_ORDER', status: { $in: ['AWAITING_RECEIPT', 'PARTIAL'] } }),
+      SupplierPayment.findOne({ supplierId: s._id, status: 'POSTED' }).sort({ date: -1, createdAt: -1 }).lean(),
+      hasTransactions(s._id),
+      supplierEntries(s),
+    ]);
+    const recentActivity = withRunningBalance(entries).slice(-6).reverse();
+    res.json({
+      success: true,
+      data: {
+        ...toDto(s),
+        summary: {
+          owed: { usd: s.balances?.usd || 0, kz: s.balances?.kz || 0 },
+          advance: { usd: s.creditBalances?.usd || 0, kz: s.creditBalances?.kz || 0 },
+          openContainerOrders,
+          lastPayment: lastPayment ? { number: lastPayment.number, date: lastPayment.date, amount: lastPayment.amount, currency: lastPayment.currency } : null,
+          openingBalanceLocked: locked,
+        },
+        recentActivity,
+      },
+    });
   } catch (e) { next(e); }
 }
 
@@ -134,6 +173,9 @@ async function create(req, res, next) {
       defaultCurrency,
       city: b.city || '',
       phone: b.phone || '',
+      email: b.email || '',
+      taxNumber: b.taxNumber || '',
+      contactPerson: b.contactPerson || '',
       address: b.address || '',
       notes: b.notes || '',
     });
@@ -153,13 +195,29 @@ async function update(req, res, next) {
     const b = req.body || {};
     const s = await Supplier.findById(req.params.id);
     if (!s) return fail(res, 404, 'Supplier not found.');
-    for (const f of ['name', 'city', 'phone', 'address', 'notes']) {
+    for (const f of ['name', 'city', 'phone', 'email', 'taxNumber', 'contactPerson', 'address', 'notes']) {
       if (b[f] !== undefined) s[f] = b[f];
     }
     if (['LOCAL', 'EXTERNAL'].includes(b.type)) s.type = b.type;
     if (['USD', 'Kz'].includes(b.defaultCurrency)) s.defaultCurrency = b.defaultCurrency;
+    // The opening balance is a one-time line. Once the supplier has movements the edit form shows it read-only,
+    // so an attempt to change it is refused here instead of being silently dropped.
+    const wantsOpening = b.openingBalance !== undefined || b.openingBalanceUsd !== undefined || b.openingBalanceKz !== undefined;
+    if (wantsOpening) {
+      const opening = openingAmounts(b);
+      if (opening.error) return fail(res, 400, opening.error);
+      if (opening.lines.length) {
+        if (await hasTransactions(s._id)) {
+          return fail(res, 409, `The opening balance of ${s.name} is locked because the supplier has transactions. Correct it with an adjustment document.`);
+        }
+        for (const line of opening.lines) {
+          await createOpeningBalance({ kind: 'SUPPLIER', partyId: s._id, currency: line.currency, amount: line.amount, direction: 'PAYABLE', performedBy: req.user?._id || null });
+        }
+      }
+    }
     await s.save();
-    res.json({ success: true, data: toDto(s.toObject()) });
+    const fresh = await Supplier.findById(s._id).lean();
+    res.json({ success: true, data: toDto(fresh) });
   } catch (e) { next(e); }
 }
 
@@ -172,6 +230,54 @@ async function setStatus(req, res, next) {
     if (!s) return fail(res, 404, 'Supplier not found.');
     res.json({ success: true, data: toDto(s) });
   } catch (e) { next(e); }
+}
+
+// Every ledger line of a supplier, oldest first, before any date filter: orders, receipts (for information),
+// local purchases, payments, returns and posted opening balances.
+async function supplierEntries(sup) {
+  const sid = sup._id;
+  const [orders, payments, openings, returns] = await Promise.all([
+    PurchaseOrder.find({ supplierId: sid }).lean(),
+    SupplierPayment.find({ supplierId: sid }).lean(),
+    OpeningBalance.find({ kind: 'SUPPLIER', partyId: sid, status: 'POSTED' }).lean(),
+    PurchaseReturn.find({ supplierId: sid }).lean(),
+  ]);
+  const entries = [];
+  for (const o of orders) {
+    if (o.status === 'DRAFT') continue;
+    const cancelled = o.status === 'CANCELLED';
+    if (o.type === 'CONTAINER_RECEIPT') {
+      entries.push({ entryType: 'CONTAINER_RECEIPT', referenceNumber: o.number, date: o.date, status: o.status, currency: o.currency, amount: o.goodsAmount, effect: 0, informational: true });
+    } else if (o.type === 'LOCAL_PURCHASE') {
+      if (o.status !== 'RECEIVED') continue; // only a received local purchase is owed
+      entries.push({ entryType: 'LOCAL_PURCHASE', referenceNumber: o.number, date: o.date, status: o.status, currency: o.currency, amount: o.goodsAmount, effect: o.goodsAmount });
+    } else {
+      entries.push({ entryType: 'CONTAINER_ORDER', referenceNumber: o.number, date: o.date, status: o.status, currency: o.currency, amount: o.goodsAmount, effect: cancelled ? 0 : o.goodsAmount });
+    }
+  }
+  for (const p of payments) {
+    entries.push({ entryType: 'PAYMENT', referenceNumber: p.number, date: p.date, status: p.status, currency: p.currency, amount: p.amount, effect: p.status === 'CANCELLED' ? 0 : -p.amount, notes: p.notes || '' });
+  }
+  for (const r of returns) {
+    // Goods sent back: what we owe goes down by the same amount, in the same currency.
+    entries.push({ entryType: 'PURCHASE_RETURN', referenceNumber: r.number, date: r.date, status: r.status, currency: r.currency, amount: r.totalAmount, effect: r.status === 'CANCELLED' ? 0 : -r.totalAmount });
+  }
+  for (const b of openings) {
+    entries.push({ entryType: 'OPENING_BALANCE', referenceNumber: b.number, date: b.date, status: b.status, currency: b.currency, amount: b.amount, effect: b.amount, notes: b.notes || '' });
+  }
+  entries.sort((a, b) => new Date(a.date) - new Date(b.date) || String(a.referenceNumber).localeCompare(String(b.referenceNumber)));
+  return entries;
+}
+
+const key = (c) => (c === 'USD' ? 'usd' : 'kz');
+
+// Adds the running balance, per currency, to each entry in the order given.
+function withRunningBalance(entries) {
+  const run = { usd: toDecimal(0), kz: toDecimal(0) };
+  return entries.map((e) => {
+    run[key(e.currency)] = run[key(e.currency)].plus(e.effect);
+    return { ...e, runningBalance: { usd: run.usd.toDecimalPlaces(2).toNumber(), kz: run.kz.toDecimalPlaces(2).toNumber() } };
+  });
 }
 
 // GET /api/suppliers/:id/statement?from=&to=&type=order|receipt|local|payment|opening
@@ -193,39 +299,8 @@ async function statement(req, res, next) {
     const TYPES = { order: 'CONTAINER_ORDER', receipt: 'CONTAINER_RECEIPT', local: 'LOCAL_PURCHASE', return: 'PURCHASE_RETURN', payment: 'PAYMENT', opening: 'OPENING_BALANCE' };
     if (wanted && !TYPES[wanted]) return fail(res, 400, 'Invalid type.');
 
-    const sid = sup._id;
-    const [orders, payments, openings, returns] = await Promise.all([
-      PurchaseOrder.find({ supplierId: sid }).lean(),
-      SupplierPayment.find({ supplierId: sid }).lean(),
-      OpeningBalance.find({ kind: 'SUPPLIER', partyId: sid, status: 'POSTED' }).lean(),
-      PurchaseReturn.find({ supplierId: sid }).lean(),
-    ]);
-    const entries = [];
-    for (const o of orders) {
-      if (o.status === 'DRAFT') continue;
-      const cancelled = o.status === 'CANCELLED';
-      if (o.type === 'CONTAINER_RECEIPT') {
-        entries.push({ entryType: 'CONTAINER_RECEIPT', referenceNumber: o.number, date: o.date, status: o.status, currency: o.currency, amount: o.goodsAmount, effect: 0, informational: true });
-      } else if (o.type === 'LOCAL_PURCHASE') {
-        if (o.status !== 'RECEIVED') continue; // only a received local purchase is owed
-        entries.push({ entryType: 'LOCAL_PURCHASE', referenceNumber: o.number, date: o.date, status: o.status, currency: o.currency, amount: o.goodsAmount, effect: o.goodsAmount });
-      } else {
-        entries.push({ entryType: 'CONTAINER_ORDER', referenceNumber: o.number, date: o.date, status: o.status, currency: o.currency, amount: o.goodsAmount, effect: cancelled ? 0 : o.goodsAmount });
-      }
-    }
-    for (const p of payments) {
-      entries.push({ entryType: 'PAYMENT', referenceNumber: p.number, date: p.date, status: p.status, currency: p.currency, amount: p.amount, effect: p.status === 'CANCELLED' ? 0 : -p.amount, notes: p.notes || '' });
-    }
-    for (const r of returns) {
-      // Goods sent back: what we owe goes down by the same amount, in the same currency.
-      entries.push({ entryType: 'PURCHASE_RETURN', referenceNumber: r.number, date: r.date, status: r.status, currency: r.currency, amount: r.totalAmount, effect: r.status === 'CANCELLED' ? 0 : -r.totalAmount });
-    }
-    for (const b of openings) {
-      entries.push({ entryType: 'OPENING_BALANCE', referenceNumber: b.number, date: b.date, status: b.status, currency: b.currency, amount: b.amount, effect: b.amount, notes: b.notes || '' });
-    }
-    entries.sort((a, b) => new Date(a.date) - new Date(b.date) || String(a.referenceNumber).localeCompare(String(b.referenceNumber)));
+    const entries = await supplierEntries(sup);
 
-    const key = (c) => (c === 'USD' ? 'usd' : 'kz');
     const run = { usd: toDecimal(0), kz: toDecimal(0) };
     const opening = { usd: 0, kz: 0 };
     const out = [];

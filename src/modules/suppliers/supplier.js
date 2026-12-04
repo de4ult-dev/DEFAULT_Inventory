@@ -36,6 +36,23 @@ name: {
             trim: true,
             default: '',
         },
+        email: {
+            type: String,
+            trim: true,
+            lowercase: true,
+            default: '',
+        },
+        // The supplier's tax registration number (NIF on the form).
+        taxNumber: {
+            type: String,
+            trim: true,
+            default: '',
+        },
+        contactPerson: {
+            type: String,
+            trim: true,
+            default: '',
+        },
         notes: {
             type: String,
             trim: true,
