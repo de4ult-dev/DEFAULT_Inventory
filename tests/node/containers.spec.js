@@ -2,6 +2,7 @@ const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { connect, disconnect, makeUser, api } = require('../helpers/http');
 const seed = require('../helpers/seed');
+const PurchaseOrder = require('../../src/modules/purchasing/purchaseOrder');
 
 let admin, acc, wh, sales, sup, localSup, p1, p2;
 before(async () => {
@@ -149,5 +150,37 @@ describe('containers: cancel', () => {
     assert.equal((await seed.getSupplier(admin, s.id)).balanceUsd, 0);
     assert.equal((await api(admin).post(`/api/containers/${c.id}/cancel`).send({})).status, 400);
     assert.equal((await api(admin).post(`/api/containers/${c.id}/receive`).send({})).status >= 400, true);
+  });
+});
+
+describe('containers: stats currency split', () => {
+  it('a Kz container is reported as Kz and never added to the USD total', async () => {
+    // The API only allows container orders for EXTERNAL suppliers, so a Kz container cannot be
+    // created through the API today. It is inserted at fixture level so the aggregation itself
+    // is exercised: the old combined total would have counted these 50000 Kz as USD.
+    await PurchaseOrder.create({
+      number: 'PO-KZ-1',
+      type: 'CONTAINER_ORDER',
+      supplierId: sup.id,
+      supplierNameSnapshot: 'Kz Supplier',
+      currency: 'Kz',
+      status: 'AWAITING_RECEIPT',
+      items: [],
+      goodsAmount: 50000,
+      totalAmount: 50000,
+      date: new Date('2026-12-01'),
+    });
+
+    // Expected values are derived from the stored rows, so this test does not depend on what the
+    // suites above did to their own containers.
+    const live = (await PurchaseOrder.find({ type: 'CONTAINER_ORDER' }).lean()).filter((o) => o.status !== 'CANCELLED');
+    const expectedUsd = live.filter((o) => o.currency === 'USD').reduce((s, o) => s + (o.totalAmount || 0), 0);
+    const expectedKz = live.filter((o) => o.currency === 'Kz').reduce((s, o) => s + (o.totalAmount || 0), 0);
+
+    const st = (await api(admin).get('/api/containers/stats')).body.data;
+    assert.ok(expectedKz >= 50000, `fixture Kz value missing: ${expectedKz}`);
+    assert.equal(st.totalValueKz, expectedKz);
+    assert.equal(st.totalValueUsd, expectedUsd);
+    assert.deepEqual(st.totalValue, { usd: expectedUsd, kz: expectedKz });
   });
 });
