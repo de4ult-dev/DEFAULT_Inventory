@@ -164,7 +164,7 @@ async function partyBalances(req, res, next) {
       const days = daysSince(last);
       const owes = (c.balances?.usd || 0) > 0 || (c.balances?.kz || 0) > 0;
       return {
-        id: String(c._id), code: c.code || '', name: c.name, phone: c.phone || '',
+        id: String(c._id), code: c.code || '', name: c.name, phone: c.phone || '', type: c.type || 'CASH',
         balance: { usd: c.balances?.usd || 0, kz: c.balances?.kz || 0 },
         credit: { usd: c.creditBalances?.usd || 0, kz: c.creditBalances?.kz || 0 },
         lastPayment: last ? day(last) : null,
@@ -187,15 +187,39 @@ async function partyBalances(req, res, next) {
       customers = customers.filter((c) => c.balance.usd || c.balance.kz || c.credit.usd || c.credit.kz);
       suppliers = suppliers.filter((s) => s.balance.usd || s.balance.kz);
     }
+    // The page's filters: customer type, what the balance is, and which currency the row must carry.
+    const type = String(req.query.type || '').toUpperCase();
+    if (['CASH', 'CREDIT', 'WHOLESALE'].includes(type)) customers = customers.filter((c) => c.type === type);
+    const bal = String(req.query.balance || '').toLowerCase();
+    if (bal === 'owes') customers = customers.filter((c) => c.balance.usd > 0 || c.balance.kz > 0);
+    else if (bal === 'credit') customers = customers.filter((c) => c.credit.usd > 0 || c.credit.kz > 0);
+    const cur = String(req.query.currency || '').toUpperCase();
+    if (cur === 'USD') customers = customers.filter((c) => c.balance.usd > 0 || c.credit.usd > 0);
+    else if (cur === 'KZ') customers = customers.filter((c) => c.balance.kz > 0 || c.credit.kz > 0);
+    // Sorted the way the table reads: the biggest USD debt first, then the Kz one, then the name.
+    customers.sort((a, b) => (b.balance.usd - a.balance.usd) || (b.balance.kz - a.balance.kz) || String(a.name).localeCompare(String(b.name)));
     const recv = pair(); const cred = pair(); const pay = pair();
     customers.forEach((c) => { addPair(recv, c.balance); addPair(cred, c.credit); });
     suppliers.forEach((s) => addPair(pay, s.balance));
+    const owes = customers.filter((c) => c.balance.usd > 0 || c.balance.kz > 0);
+    const overdueCount = customers.filter((c) => c.overdue).length;
+    // The table pages; the cards above it count the whole filtered set, not the page.
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 50));
+    const totalCustomers = customers.length;
+    const pageCustomers = customers.slice((page - 1) * limit, (page - 1) * limit + limit);
     res.json({
       success: true,
       asOf: day(asOf),
-      overdueCustomers: customers.filter((c) => c.overdue).length,
-      summary: { customersOweUs: outPair(recv), weOweCustomers: outPair(cred), weOweSuppliers: outPair(pay) },
-      customers,
+      overdueCustomers: overdueCount,
+      summary: {
+        customersOweUs: outPair(recv), weOweCustomers: outPair(cred), weOweSuppliers: outPair(pay),
+        customersWithDebt: owes.length, overdueMoreThan30: overdueCount,
+        totalUsd: n2(owes.reduce((a, c) => a + (c.balance.usd || 0), 0)),
+        totalKz: n2(owes.reduce((a, c) => a + (c.balance.kz || 0), 0)),
+      },
+      pagination: { page, limit, total: totalCustomers, pages: Math.max(1, Math.ceil(totalCustomers / limit)) },
+      customers: pageCustomers,
       suppliers,
     });
   } catch (e) { next(e); }
