@@ -41,6 +41,23 @@ const auditLogSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    // The same reason in a form a client can present in another language: a stable key such as
+    // "Proforma:CREATE", the Arabic sentence, and the parts the sentence was built from. Older rows have
+    // none of these and are read from `reason` alone.
+    reasonKey: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    reasonAr: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    reasonParams: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+    },
     before: {
       type: mongoose.Schema.Types.Mixed,
       default: null,

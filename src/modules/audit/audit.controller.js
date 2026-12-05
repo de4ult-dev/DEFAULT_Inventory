@@ -6,36 +6,10 @@ const validId = (id) => mongoose.Types.ObjectId.isValid(id);
 const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const ACTIONS = AuditLog.schema.path('action').enumValues;
 
-// What each entity type is called on the audit page, and on the Arabic print.
-const TYPES = {
-    Invoice: { en: 'Sales invoice', ar: 'فاتورة بيع' },
-    ReturnInvoice: { en: 'Return', ar: 'مرتجع' },
-    Collection: { en: 'Collection', ar: 'تحصيل' },
-    Expense: { en: 'Expense', ar: 'مصروف' },
-    ExpenseCategory: { en: 'Expense category', ar: 'فئة مصروف' },
-    PurchaseOrder: { en: 'Purchase', ar: 'مشتريات' },
-    PurchaseReturn: { en: 'Purchase return', ar: 'مرتجع مشتريات' },
-    SupplierPayment: { en: 'Supplier payment', ar: 'دفعة مورد' },
-    Supplier: { en: 'Supplier', ar: 'مورد' },
-    SupplierReplacement: { en: 'Supplier replacement', ar: 'استبدال من مورد' },
-    Customer: { en: 'Customer', ar: 'عميل' },
-    Product: { en: 'Product', ar: 'منتج' },
-    ProductExchange: { en: 'Product exchange', ar: 'تبادل منتجات' },
-    StockMove: { en: 'Stock movement', ar: 'حركة مخزون' },
-    StockOpening: { en: 'Opening stock', ar: 'مخزون افتتاحي' },
-    Warehouse: { en: 'Warehouse', ar: 'مخزن' },
-    WarehouseTransfer: { en: 'Warehouse transfer', ar: 'تحويل مخزني' },
-    WorkerTransfer: { en: 'Worker transfer', ar: 'تحويل عهدة' },
-    Cashbox: { en: 'Cashbox', ar: 'خزنة' },
-    CashMove: { en: 'Cashbox movement', ar: 'حركة خزنة' },
-    CashboxTransfer: { en: 'Cashbox transfer', ar: 'تحويل بين الخزائن' },
-    OpeningBalance: { en: 'Opening balance', ar: 'رصيد افتتاحي' },
-    Proforma: { en: 'Proforma', ar: 'عرض سعر' },
-    ShareLink: { en: 'Share link', ar: 'رابط مشاركة' },
-    Settings: { en: 'Settings', ar: 'الإعدادات' },
-    User: { en: 'User', ar: 'مستخدم' },
-    AiCall: { en: 'AI call', ar: 'سؤال للذكاء الاصطناعي' },
-};
+// The entity names are shared with the Arabic reason text written with each entry.
+const { TYPES } = require('../../shared/audit/entityTypes');
+const { reasonKeyFor, reasonArFor } = require('../../shared/audit/auditText');
+
 const typeLabel = (code) => (TYPES[code] ? TYPES[code].en : String(code || '').replace(/([a-z])([A-Z])/g, '$1 $2'));
 const typeLabelAr = (code) => (TYPES[code] ? TYPES[code].ar : typeLabel(code));
 
@@ -105,6 +79,11 @@ function toDto(a) {
         performedByName: p && p.fullName ? p.fullName : '',
         performedById: p && p._id ? String(p._id) : p ? String(p) : null,
         reason: a.reason || '',
+        // Additive: an entry written before this existed still reads through `reason`, and the key and the
+        // Arabic sentence are worked out from the type, the action and the number on the way out.
+        reasonKey: a.reasonKey || reasonKeyFor(a.entityType, a.action),
+        reasonAr: a.reasonAr || reasonArFor(a),
+        reasonParams: a.reasonParams || null,
         entityId: a.entityId ? String(a.entityId) : null,
     };
 }

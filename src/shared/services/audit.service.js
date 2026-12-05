@@ -1,4 +1,5 @@
 const AuditLog = require('../models/auditLog');
+const { reasonKeyFor, reasonArFor } = require('../audit/auditText');
 
 // The party and the money of an entry, read from the document snapshot it already carries, so the audit
 // page can show a Party column and an Amount column and filter by currency without a change at every call.
@@ -55,6 +56,11 @@ async function logAudit(
     party = null,
     amount = null,
     currency = null,
+    // Optional: a caller that already has a translated or structured reason passes it in. Otherwise it is
+    // worked out from the type, the action and the number, and `reason` stays exactly as written.
+    reasonKey = null,
+    reasonAr = null,
+    reasonParams = null,
   },
   session = null
 ) {
@@ -70,6 +76,9 @@ async function logAudit(
     after,
     performedBy,
     timestamp,
+    reasonKey: reasonKey !== null && reasonKey !== undefined ? String(reasonKey) : reasonKeyFor(entityType, action),
+    reasonAr: reasonAr !== null && reasonAr !== undefined ? String(reasonAr) : reasonArFor({ entityType, action, entityNumber }),
+    reasonParams: reasonParams !== null && reasonParams !== undefined ? reasonParams : { entityType, action, entityNumber: entityNumber || '' },
     party: party !== null && party !== undefined ? String(party) : pickParty(source),
     amount: amount !== null && amount !== undefined ? amount : money.amount,
     currency: currency !== null && currency !== undefined ? currency : money.currency,
